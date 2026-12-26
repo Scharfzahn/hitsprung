@@ -33,6 +33,7 @@ h2 { font-size: 28px; }
 .btn { min-height: 54px; padding: 10px 22px; border: 0; border-radius: 10px; background: var(--tape); color: var(--ink); font-weight: 600; font-size: 19px; }
 .btn.wide { width: 100%; }
 .btn.second { background: var(--track-deep); color: var(--chalk); }
+.foot .btn.second { background: #2f66bf; }
 .btn:active:not(:disabled) { transform: translateY(2px); }
 .muted { color: var(--soft); }
 .stack { display: grid; gap: 14px; align-content: start; }
@@ -49,7 +50,7 @@ h2 { font-size: 28px; }
 .lander { offset-path: path("M30 92C100 -24 220 -24 300 88"); offset-distance: 100%; }
 @media (prefers-reduced-motion: no-preference) {
   .lander { animation: hop 1s cubic-bezier(.4,.1,.7,1) both; }
-  .verdict { animation: land .3s cubic-bezier(.2,1.5,.5,1) both; }
+  .fresh .verdict { animation: land .3s cubic-bezier(.2,1.5,.5,1) both; }
 }
 @keyframes hop { from { offset-distance: 0; } }
 @keyframes land { from { transform: translateY(-18px); opacity: 0; } }

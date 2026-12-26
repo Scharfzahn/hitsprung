@@ -44,6 +44,7 @@ function show(name, ...kids) {
   const y = scrollY;
   const changed = screen !== name;
   screen = name;
+  app.classList.toggle('fresh', changed);
   app.replaceChildren(...kids.flat().filter(Boolean));
   if (changed) scrollTo(0, 0);
   else {
