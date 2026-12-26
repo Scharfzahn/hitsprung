@@ -34,7 +34,7 @@ function h(tag, props = {}, ...kids) {
     else if (k === 'value') el.value = v;
     else el.setAttribute(k, v === true ? '' : v);
   }
-  el.append(...kids.flat().filter(c => c != null && c !== false));
+  el.append(...kids.flat(Infinity).filter(c => c != null && c !== false));
   return el;
 }
 const btn = (label, onclick, cls = 'btn wide', props = {}) => h('button', { type: 'button', class: cls, onclick, ...props }, label);

@@ -193,14 +193,16 @@ export async function preparePlayer() {
     name: 'Hitsprung', volume: 0.9,
     getOAuthToken: cb => token().then(cb, () => {}),
   });
-  const problem = (kind, text) => () => { if (p === player) sdkProblem = new SpotifyError(kind, text); };
+  const problem = (kind, text, fatal = true) => () => {
+    if (p === player) sdkProblem = Object.assign(new SpotifyError(kind, text), { fatal });
+  };
   p.addListener('ready', ({ device_id }) => { if (p === player) sdkId = device_id; });
   p.addListener('not_ready', () => { if (p === player) sdkId = null; });
   p.addListener('initialization_error', problem('sdk', 'Dieser Browser kann Spotify nicht direkt abspielen.'));
   p.addListener('authentication_error', problem('sdk', 'Der Spotify-Player konnte sich nicht anmelden.'));
   p.addListener('account_error', problem('premium', 'Zum Abspielen brauchst du Spotify Premium.'));
-  p.addListener('playback_error', problem('sdk', 'Der Song lässt sich im Browser nicht abspielen.'));
-  p.addListener('autoplay_failed', problem('sdk', 'Der Browser hat den Ton blockiert.'));
+  p.addListener('playback_error', problem('sdk', 'Der Song lässt sich im Browser nicht abspielen.', false));
+  p.addListener('autoplay_failed', problem('sdk', 'Der Browser hat den Ton blockiert.', false));
   p.addListener('player_state_changed', s => {
     if (p === player && using === 'browser') setPlaying(!!s && !s.paused);
   });
@@ -221,7 +223,7 @@ async function waitFor(test, ms, message) {
 const startBody = (song, ms) => ({ method: 'PUT', body: { uris: [song.uri], position_ms: ms } });
 
 async function playInBrowser(song, ms) {
-  if (sdkProblem && sdkProblem.kind !== 'premium') sdkProblem = null;
+  if (!sdkProblem?.fatal) sdkProblem = null;
   await preparePlayer();
   const id = await waitFor(() => sdkId, 10000, 'Der Spotify-Player im Browser startet nicht.');
   for (let i = 0; ; i++) {
@@ -279,6 +281,7 @@ export async function play(song, ms) {
     try {
       await playInBrowser(song, ms);
     } catch (e) {
+      if (e.fatal) closePlayer(); // nächster Versuch beginnt mit einem frischen Player
       if (mode !== 'auto' || e.kind !== 'sdk') throw e;
       browserFailed = switched = true;
       closePlayer();
