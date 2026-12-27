@@ -130,3 +130,13 @@ test('Songs starten ungefähr in der Mitte', () => {
   assert.ok(g.middleStart(200000, () => 0.999) < 120000);
   for (let i = 0; i < 50; i++) { const { startMs } = g.newBingo([song(1, 1990)], 'P'); assert.ok(startMs >= 80000 && startMs <= 120000); }
 });
+
+test('Suchplan verteilt mehrere Musikrichtungen gleichmäßig', () => {
+  for (const r of [{ from: 1980, to: 2026, half: true }, { from: 2010, to: 2019 }, { from: 1990, to: 1990 }]) {
+    const plan = g.searchPlan({ ...r, genres: ['rock', 'schlager'] });
+    const rock = plan.filter(p => p.genre === 'rock').length;
+    assert.ok(rock >= 14 && rock <= 16, String(rock));
+    assert.equal(plan.filter(p => p.genre === 'schlager').length, 30 - rock);
+  }
+  assert.ok(g.searchPlan({ from: 1980, to: 2026 }).every(p => p.genre === null));
+});

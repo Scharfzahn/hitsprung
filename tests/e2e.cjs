@@ -44,8 +44,9 @@ async function run(browser, base, broken, bingo, find) {
     }
     if (p === '/playlists/c/items') return json({ total: 40, items: Array.from({ length: 40 }, (_, i) => ({ item: { ...tracks[i].item, uri: 'spotify:track:c' + i, name: 'Roadsong ' + i } })) });
     if (p === '/search') {
-      const [, a, b = a] = u.searchParams.get('q').match(/^year:(\d{4})(?:-(\d{4}))?$/); assert.equal(u.searchParams.get('limit'), '10');
-      const o = +u.searchParams.get('offset'); searches.push([+a, +b]);
+      const [, genre, a, b = a] = u.searchParams.get('q').match(/^(?:genre:"([^"]+)" )?year:(\d{4})(?:-(\d{4}))?$/); assert.equal(u.searchParams.get('limit'), '10');
+      const o = +u.searchParams.get('offset'); searches.push([+a, +b, genre, o]);
+      if (genre === 'techno' || (genre && o)) return json({ tracks: { items: [] } }); // wenig Treffer
       return json({ tracks: { items: Array.from({ length: 10 }, (_, i) => ({ ...tracks[i].item, uri: `spotify:track:s${a}-${o + i}`, name: `Hit ${a} Nr ${o + i}`, album: { name: i ? 'Album' : 'Karaoke Hits', release_date: i % 2 ? a : b, images: [] } })) } });
     }
     if (p === '/me/player/devices') return json({ devices: remoteOn ? [{ id: 'box', name: 'Küche', is_active: false }, { id: 'tv', name: 'Fernseher', is_active: false }] : [] });
@@ -73,9 +74,11 @@ async function run(browser, base, broken, bingo, find) {
   if (bingo) await page.getByRole('button', { name: /^Bingo/ }).click();
   if (find) {
     await page.getByRole('button', { name: /^Spotify-Suche/ }).click(); assert.equal(await page.getByText('Partymix').count(), 0);
-    await page.locator('[data-key=from]').selectOption('1980'); await page.getByLabel(/^Halb und halb/).check(); await shot('2-setup');
+    await page.locator('[data-key=from]').selectOption('1980'); await page.getByLabel(/^Halb und halb/).check();
+    await click('Rock'); await click('Schlager'); await click('Techno'); await shot('2-setup');
     await click('Spiel starten'); await click('Song abspielen'); await page.getByRole('button', { name: 'Pause', exact: true }).waitFor();
-    assert.equal(searches.length, 30); assert.ok(searches.every(([a, b]) => a >= 1980 && b <= new Date().getFullYear()));
+    assert.equal(new Set(searches.map(String)).size, searches.length); assert.deepEqual([...new Set(searches.map(x => x[2]))].sort(), ['rock', 'schlager', 'techno']);
+    await page.getByText(/nichts gefunden zu: Techno/).waitFor(); assert.ok(searches.every(([a, b]) => a >= 1980 && b <= new Date().getFullYear()));
     const d = await page.evaluate(() => JSON.parse(localStorage['hitsprung.deck'])).then(x => x.slice(0, 100));
     assert.equal(d.filter(x => x.year < 2000).length, 50); assert.ok(d.every(x => x.album !== 'Karaoke Hits'));
     assert.deepEqual(errors, []); return ctx.close();

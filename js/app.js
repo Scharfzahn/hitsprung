@@ -23,6 +23,7 @@ let mode = load('mode', 'timeline');
 let source = load('source', 'playlists');
 const thisYear = new Date().getFullYear();
 let years = load('range', { from: g.OLDEST, to: null, half: false }); // to: null = bis heute
+let genres = load('genres', []).filter(x => g.GENRES.some(([id]) => id === x)); // leer = alle
 let names = load('names', ['Team 1', 'Team 2']);
 if (!game || game.v !== 1 || !deck.length) game = null;
 
@@ -153,10 +154,11 @@ function renderSetup() {
         names.push(`Team ${names.length + 1}`); save('names', names); render();
       }, 'btn wide second')),
     h('section', {}, h('h2', {}, 'Woher kommen die Songs?'),
-      h('div', { class: 'modes' }, [['playlists', 'Meine Playlists', 'Eine oder zwei auswählen'], ['search', 'Spotify-Suche', 'Bekannte Songs nach Jahren, ohne Playlist']].map(([id, t, sub], i) =>
+      h('div', { class: 'modes' }, [['playlists', 'Meine Playlists', 'Eine oder zwei auswählen'], ['search', 'Spotify-Suche', 'Nach Jahr und Musikrichtung, ohne Playlist']].map(([id, t, sub], i) =>
         h('button', { type: 'button', class: 'pick', style: `--c:${fx.colorOf(i + 3)}`, 'data-key': id, 'aria-pressed': String(source === id), onclick: () => { source = id; save('source', source); render(); } },
           h('span', {}, t, h('small', {}, sub)))))),
     yearSection(),
+    source === 'search' && genreSection(),
     source === 'playlists' && h('section', {}, h('h2', {}, 'Welche Playlist?'),
       h('p', { class: 'muted lead' }, 'Wähl eine oder zwei. Bei zweien kommt die Hälfte der Songs aus jeder.'),
       listError ? h('div', { class: 'stack' }, h('p', {}, listError), btn('Noch mal laden', loadPlaylists, 'btn wide second'))
@@ -176,6 +178,18 @@ function renderSetup() {
 }
 
 const range = () => ({ ...years, to: years.to ?? thisYear });
+
+const genreName = id => g.GENRES.find(([x]) => x === id)[1];
+
+function genreSection() {
+  const set = list => { genres = list; save('genres', genres); render(); };
+  const chip = (id, label, on, click, i) => h('button', { type: 'button', class: 'chip', style: `--c:${i ? fx.colorOf(i) : 'var(--track-deep)'}`, 'data-key': 'genre-' + id, 'aria-pressed': String(on), onclick: click }, label);
+  return h('section', {}, h('h2', {}, 'Welche Musikrichtung?'),
+    h('p', { class: 'muted lead' }, 'Du kannst mehrere auswählen.'),
+    h('div', { class: 'chips' }, chip('all', 'Alle', !genres.length, () => set([]), 0),
+      g.GENRES.map(([id, label], i) => chip(id, label, genres.includes(id),
+        () => set(genres.includes(id) ? genres.filter(x => x !== id) : [...genres, id]), i + 1))));
+}
 
 function yearSection() {
   const now = range();
@@ -222,15 +236,18 @@ async function startGame() {
   const searching = source === 'search';
   if (loading || (!searching && !chosen.length)) return;
   const span = range();
-  const title = searching ? `${span.from} bis ${span.to}` : chosen.map(c => c.name).join(' + ');
+  const title = searching ? [...genres.map(genreName), `${span.from} bis ${span.to}`].join(', ') : chosen.map(c => c.name).join(' + ');
   const progress = (done, total) => { Object.assign(loading, { done, total }); render(); };
-  let error, ready;
+  let error, ready, missing = [];
   try {
     const lists = [];
     if (searching) {
-      loading = { text: `Songs von ${title} werden gesucht`, done: 0, total: 0 };
+      loading = { text: `${genres.length ? genres.map(genreName).join(', ') : 'Songs'} von ${span.from} bis ${span.to} ${genres.length === 1 ? 'wird' : 'werden'} gesucht`, done: 0, total: 0 };
       render();
-      lists.push((await sp.searchYears(g.searchPlan(span), progress)).map(g.toSong));
+      const result = await sp.searchSongs(g.searchPlan({ ...span, genres }), progress);
+      missing = result.missing;
+      if (genres.length && !result.items.length) throw new Error('Spotify findet zu dieser Musikrichtung in diesen Jahren nichts. Nimm mehr Jahre oder eine andere Richtung dazu.');
+      lists.push(result.items.map(g.toSong));
     } else for (const c of chosen) {
       loading = { name: c.name, done: 0, total: 0 };
       render();
@@ -250,7 +267,10 @@ async function startGame() {
     ready = { songs: pool, setup: { mode, names: list, title, first: 0 } };
   } catch (e) { error = e; }
   loading = null;
-  if (error) { render(); fail(error); } else begin(ready.songs, ready.setup);
+  if (error) { render(); fail(error); } else {
+    begin(ready.songs, ready.setup);
+    if (game && missing.length) toast(`In diesen Jahren hat Spotify nichts gefunden zu: ${missing.map(genreName).join(', ')}.`);
+  }
 }
 
 // Startet eine Partie nur mit Songs, die auf diesem Gerät noch nicht gespielt wurden.

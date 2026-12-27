@@ -94,8 +94,15 @@ export function inYears(songs, fixes, { from, to }) {
 export const splitAt2000 = (songs, fixes) => songs.map(s => ({ ...s, src: (s.src ?? 0) + (yearOf(s, fixes) < 2000 ? 0 : 2) }));
 export const spans2000 = ({ from, to }) => from < 2000 && to >= 2000;
 
+// Anzeige und die Bezeichnung, unter der Spotify die Musikrichtung führt.
+export const GENRES = [
+  ['pop', 'Pop'], ['rock', 'Rock'], ['hip hop', 'Hip-Hop'], ['german hip hop', 'Deutschrap'], ['schlager', 'Schlager'], ['german pop', 'Deutschpop'],
+  ['neue deutsche welle', 'Neue Deutsche Welle'], ['dance', 'Dance'], ['house', 'House'], ['techno', 'Techno'], ['disco', 'Disco'], ['r&b', 'R&B'], ['soul', 'Soul'],
+  ['metal', 'Metal'], ['punk', 'Punk'], ['indie', 'Indie'], ['latin', 'Latin'], ['reggae', 'Reggae'], ['country', 'Country'],
+];
+
 // Spotify liefert je Suche nur 10 Songs. Der Plan verteilt die Anfragen gleichmäßig über die Jahre.
-export function searchPlan({ from, to, half }, requests = 30, rnd = Math.random) {
+export function searchPlan({ from, to, half, genres = [] }, requests = 30, rnd = Math.random) {
   const spans = half && spans2000({ from, to }) ? [[from, 1999], [2000, to]] : [[from, to]];
   const plan = spans.flatMap(([a, b]) => {
     const n = requests / spans.length, years = b - a + 1, parts = Math.min(n, years);
@@ -104,6 +111,7 @@ export function searchPlan({ from, to, half }, requests = 30, rnd = Math.random)
       const k = i % parts;
       return {
         from: a + Math.floor(k * years / parts), to: a + Math.floor((k + 1) * years / parts) - 1,
+        genre: genres.length ? genres[(k + Math.floor(i / parts)) % genres.length] : null,
         offset: 10 * pages[(Math.floor(i / parts) + k) % pages.length],
       };
     });

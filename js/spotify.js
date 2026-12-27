@@ -150,21 +150,36 @@ export async function myPlaylists() {
 
 export const playlistItems = (id, onProgress) => pages(`/playlists/${encodeURIComponent(id)}/items`, onProgress);
 
-// Sucht Songs nach Jahren. Bremst Spotify mittendrin, reicht das, was schon da ist.
-export async function searchYears(plan, onProgress) {
-  const found = [];
-  for (const [i, { from, to, offset }] of plan.entries()) {
-    const q = new URLSearchParams({ q: `year:${from === to ? from : `${from}-${to}`}`, type: 'track', limit: 10, offset });
+const FAKES = /karaoke|tribute|made famous|originally performed/i;
+
+// Sucht Songs nach Jahren und Musikrichtung. Bremst Spotify mittendrin, reicht das, was schon da ist.
+// missing: gewählte Musikrichtungen, zu denen gar nichts kam.
+export async function searchSongs(plan, onProgress) {
+  const found = [], asked = new Set(), hits = new Set();
+  const ask = async ({ from, to, genre }, offset) => {
+    const text = `${genre ? `genre:"${genre}" ` : ''}year:${from === to ? from : `${from}-${to}`}`;
+    if (asked.has(text + offset)) return [];
+    asked.add(text + offset);
+    const r = await api('/search?' + new URLSearchParams({ q: text, type: 'track', limit: 10, offset }));
+    return (r?.tracks?.items ?? []).filter(Boolean);
+  };
+  let done = 0;
+  for (const step of plan) {
     try {
-      found.push(...((await api('/search?' + q))?.tracks?.items ?? []));
+      let songs = await ask(step, step.offset);
+      if (!songs.length && step.offset) songs = await ask(step, 0); // so viele Treffer gibt es hier nicht
+      if (songs.length) hits.add(step.genre);
+      found.push(...songs);
     } catch (e) {
       if (e.kind === 'auth' || found.length < 100) throw e;
       break;
     }
-    onProgress?.(i + 1, plan.length);
+    onProgress?.(++done, plan.length);
   }
-  return found.filter(t => t && !/karaoke|tribute|made famous|originally performed/i.test(`${t.name} ${t.album?.name} ${t.artists?.map(a => a.name)}`))
-    .map(item => ({ item }));
+  return {
+    items: found.filter(t => !FAKES.test(`${t.name} ${t.album?.name} ${t.artists?.map(a => a.name)}`)).map(item => ({ item })),
+    missing: done < plan.length ? [] : [...new Set(plan.map(p => p.genre))].filter(x => x && !hits.has(x)),
+  };
 }
 
 /* ---------- Wiedergabe ---------- */
