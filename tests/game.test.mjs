@@ -119,3 +119,9 @@ test('Jahre: Bereich, Suchplan und halb und halb', () => {
   const deck = g.deal(g.splitAt2000(songs, {}));
   for (let i = 0; i < 50; i += 2) assert.equal((deck[i].year < 2000) + (deck[i + 1].year < 2000), 1);
 });
+
+test('Songs starten ungefähr in der Mitte', () => {
+  assert.equal(g.middleStart(200000, () => 0), 80000);
+  assert.ok(g.middleStart(200000, () => 0.999) < 120000);
+  for (let i = 0; i < 50; i++) { const { startMs } = g.newBingo([song(1, 1990)], 'P'); assert.ok(startMs >= 80000 && startMs <= 120000); }
+});

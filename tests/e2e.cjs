@@ -80,7 +80,9 @@ async function run(browser, base, broken, bingo, find) {
     assert.equal(d.filter(x => x.year < 2000).length, 50); assert.ok(d.every(x => x.album !== 'Karaoke Hits'));
     assert.deepEqual(errors, []); return ctx.close();
   }
-  await page.getByText('Partymix').click(); if (bingo) await page.getByText('Roadtrip Süden').click(); await shot('2-setup');
+  await click('Playlist auslosen'); assert.equal(await page.locator('.list .pick[aria-pressed=true]').count(), 1);
+  await page.locator('.list .pick[aria-pressed=true]').click();
+  await page.getByText('Partymix', { exact: true }).click(); if (bingo) await page.getByText('Roadtrip Süden', { exact: true }).click(); await shot('2-setup');
   await click(bingo ? 'Mit beiden Playlists starten' : 'Spiel starten'); await click('Song abspielen');
   if (broken) {
     await page.getByText('Gerade ist kein Gerät erreichbar').waitFor(); remoteOn = true;
@@ -101,7 +103,7 @@ async function run(browser, base, broken, bingo, find) {
   assert.deepEqual(offsets, [0, 50, 100]); assert.equal(plays[0].d, 'web'); assert.ok(await page.evaluate(() => window.__act));
   const st = () => page.evaluate(() => ({ g: JSON.parse(localStorage['hitsprung.game']), d: JSON.parse(localStorage['hitsprung.deck']), y: JSON.parse(localStorage['hitsprung.years'] || '{}') }));
   let s = await st(); const cur = s.d[s.g.pos];
-  assert.equal(plays[0].uris[0], cur.uri); assert.equal(plays[0].position_ms, s.g.startMs);
+  assert.equal(plays[0].uris[0], cur.uri); assert.equal(plays[0].position_ms, s.g.startMs); assert.ok(s.g.startMs >= 80000 && s.g.startMs <= 120000);
   const html = await page.content(); assert.ok(!html.includes(cur.title + '<') && !html.includes(cur.artist + '<'), 'Song verraten');
   await click('Andere Stelle'); await page.getByRole('button', { name: 'Pause', exact: true }).waitFor(); assert.notEqual(plays[1].position_ms, plays[0].position_ms);
   await page.locator('.gap').first().click(); await shot('3-raten');

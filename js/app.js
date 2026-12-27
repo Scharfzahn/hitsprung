@@ -143,6 +143,7 @@ function renderSetup() {
         : !playlists ? h('p', { class: 'muted' }, 'Deine Playlists werden geladen …')
         : !playlists.length ? h('div', { class: 'stack' }, h('p', {}, 'Du hast noch keine eigene Playlist. Leg in Spotify eine an und lade die Liste neu.'), btn('Liste neu laden', loadPlaylists, 'btn wide second'))
         : h('div', { class: 'stack' },
+          playlists.length > 1 && btn('Playlist auslosen', drawPlaylists, 'btn wide second', { 'data-key': 'draw' }),
           playlists.length > 8 && h('input', { class: 'field', type: 'search', placeholder: 'Playlist suchen', 'aria-label': 'Playlist suchen', value: search, 'data-key': 'search', oninput: e => {
             search = e.target.value; const at = e.target.selectionStart; render();
             app.querySelector('[data-key=search]')?.setSelectionRange(at, at);
@@ -171,6 +172,16 @@ function yearSection() {
     h('div', { class: 'years' }, pick('from', 'Von'), pick('to', 'Bis')),
     g.spans2000(now) && h('label', { class: 'check' }, h('input', { type: 'checkbox', 'data-key': 'half', checked: now.half, onchange: e => set({ half: e.target.checked }) }),
       h('span', {}, 'Halb und halb: gleich viele Songs von vor 2000 und ab 2000')));
+}
+
+// Lost so viele Playlists aus, wie gerade gewählt sind (mindestens eine), möglichst andere als bisher.
+function drawPlaylists() {
+  const usable = playlists.filter(p => p.count !== 0);
+  const fresh = usable.filter(p => !chosen.some(c => c.id === p.id));
+  const old = usable.filter(p => !fresh.includes(p));
+  chosen = [...g.shuffle(fresh), ...g.shuffle(old)].slice(0, Math.max(1, chosen.length));
+  render();
+  if (chosen.length) toast(`Ausgelost: ${chosen.map(c => c.name).join(' und ')}`);
 }
 
 function togglePlaylist(p) {

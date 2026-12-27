@@ -118,6 +118,10 @@ export function fits(years, gap, year) {
   return (gap === 0 || years[gap - 1] <= year) && (gap === years.length || year <= years[gap]);
 }
 
+// Jeder Song beginnt ungefähr in der Mitte, zufällig zwischen 40 und 60 Prozent.
+export const middleStart = (ms, rnd = Math.random) => Math.floor(ms * (0.4 + rnd() * 0.2));
+
+// Für „Andere Stelle“: irgendwo im Song.
 export function randomStart(ms, rnd = Math.random) {
   const latest = ms > 90000 ? ms - 45000 : ms / 2;
   return Math.floor(rnd() * latest);
@@ -127,14 +131,14 @@ export function randomStart(ms, rnd = Math.random) {
 export function newGame(names, deck, playlist, first = 0) {
   return {
     v: 1, playlist, turn: first, first, phase: 'guess', gap: null,
-    pos: names.length, startMs: randomStart(deck[names.length].ms),
+    pos: names.length, startMs: middleStart(deck[names.length].ms),
     players: names.map((name, i) => ({ name, cards: [deck[i]] })),
   };
 }
 
 // Bingo: keine Spieler und keine Zeitleisten, die App ist nur der DJ.
 export const newBingo = (deck, playlist) => ({
-  v: 1, mode: 'bingo', playlist, players: [], phase: 'guess', gap: null, pos: 0, startMs: randomStart(deck[0].ms),
+  v: 1, mode: 'bingo', playlist, players: [], phase: 'guess', gap: null, pos: 0, startMs: middleStart(deck[0].ms),
 });
 
 export function yearFacts(year) {
@@ -156,7 +160,7 @@ function nextSong(game, deck) {
   game.pos++;
   game.gap = null;
   game.phase = game.pos < deck.length ? 'guess' : 'end';
-  if (game.phase === 'guess') game.startMs = randomStart(deck[game.pos].ms);
+  if (game.phase === 'guess') game.startMs = middleStart(deck[game.pos].ms);
 }
 
 export function finishTurn(game, deck, fixes) {
