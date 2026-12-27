@@ -39,6 +39,9 @@ export function toSong(entry) {
     uri: t.uri,
     title: t.name,
     artist: artists.join(', '),
+    main: artists[0] ?? '',
+    aid: t.artists?.[0]?.id ?? null,
+    guests: artists.length > 1,
     album: t.album?.name ?? '',
     year: parseYear(t.album?.release_date),
     ms: t.duration_ms || 180000,
@@ -59,6 +62,28 @@ export function buildPool(songs, fixes) {
   return [...map.values()];
 }
 
+// Zwei Playlists zu einem Vorrat. src merkt sich die Herkunft; was in beiden steckt, zählt zur kleineren.
+export function combine(lists, fixes) {
+  const pools = lists.map(l => buildPool(l, fixes));
+  const best = new Map(buildPool(pools.flat(), fixes).map(s => [s.key, s]));
+  const order = pools.map((p, src) => ({ p, src })).sort((a, b) => a.p.length - b.p.length);
+  const out = [];
+  for (const { p, src } of order) for (const s of p) {
+    if (best.has(s.key)) out.push({ ...best.get(s.key), src });
+    best.delete(s.key);
+  }
+  return out;
+}
+
+// Mischt halb und halb: Von je zwei Songs kommt einer aus jeder Playlist, die Reihenfolge ist zufällig.
+// Ist eine Playlist leer, geht es mit der anderen weiter.
+export function deal(songs, rnd = Math.random) {
+  const a = shuffle(songs.filter(s => !s.src), rnd), b = shuffle(songs.filter(s => s.src), rnd);
+  const n = Math.min(a.length, b.length), out = [];
+  for (let i = 0; i < n; i++) out.push(...shuffle([a[i], b[i]], rnd));
+  return [...out, ...a.slice(n), ...b.slice(n)];
+}
+
 export const sorted = (cards, fixes) => [...cards].sort((a, b) => yearOf(a, fixes) - yearOf(b, fixes));
 
 // gap = Anzahl der Karten links von der gewählten Stelle. Gleiches Jahr gilt auf beiden Seiten.
@@ -77,6 +102,20 @@ export function newGame(names, deck, playlist, first = 0) {
     v: 1, playlist, turn: first, first, phase: 'guess', gap: null,
     pos: names.length, startMs: randomStart(deck[names.length].ms),
     players: names.map((name, i) => ({ name, cards: [deck[i]] })),
+  };
+}
+
+// Bingo: keine Spieler und keine Zeitleisten, die App ist nur der DJ.
+export const newBingo = (deck, playlist) => ({
+  v: 1, mode: 'bingo', playlist, players: [], phase: 'guess', gap: null, pos: 0, startMs: randomStart(deck[0].ms),
+});
+
+export function yearFacts(year) {
+  return {
+    decade: `${Math.floor(year / 10) * 10}er`,
+    millennium: year < 2000 ? 'Vor 2000' : year > 2000 ? 'Nach 2000' : 'Genau 2000',
+    near2: `${year - 2} bis ${year + 2}`,
+    near4: `${year - 4} bis ${year + 4}`,
   };
 }
 
@@ -113,4 +152,4 @@ export function winners(game) {
 }
 
 // Revanche: ungespielte Songs zuerst, bereits gespielte ans Ende.
-export const redeal = (game, deck) => [...shuffle(deck.slice(game.pos)), ...shuffle(deck.slice(0, game.pos))];
+export const redeal = (game, deck) => [...deal(deck.slice(game.pos)), ...deal(deck.slice(0, game.pos))];

@@ -1,5 +1,6 @@
 import * as sp from './spotify.js';
 import * as g from './game.js';
+import * as artist from './artist.js';
 
 const app = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
@@ -17,10 +18,11 @@ const save = (k, v) => {
 let game = load('game', null);
 let deck = load('deck', []);
 let fixes = load('years', {});
+let mode = load('mode', 'timeline');
 let names = load('names', ['Team 1', 'Team 2']);
 if (!game || game.v !== 1 || !deck.length) game = null;
 
-let playlists = null, listError = '', chosen = null, search = '', loading = null;
+let playlists = null, listError = '', chosen = [], search = '', loading = null;
 let started = false; // Song seit dem Laden der Seite gestartet?
 let busy = false, screen = 'start';
 const saveGame = () => save('game', game);
@@ -116,14 +118,19 @@ function renderSetup() {
   const setName = (i, v) => { names[i] = v; save('names', names); };
   const hits = (playlists ?? []).filter(p => p.name.toLowerCase().includes(search.toLowerCase()));
   show('setup', top(),
-    h('section', { class: 'stack' }, h('h2', {}, 'Wer spielt mit?'),
+    h('section', {}, h('h2', {}, 'Was spielt ihr?'),
+      h('div', { class: 'modes' }, [['timeline', 'Zeitleiste', 'Songs nach Jahr einordnen'], ['bingo', 'Bingo', 'Für eure Hitster-Bingo-Karten']].map(([id, t, sub]) =>
+        h('button', { type: 'button', class: 'pick', 'data-key': id, 'aria-pressed': String(mode === id), onclick: () => { mode = id; save('mode', mode); render(); } },
+          h('span', {}, t, h('small', {}, sub)))))),
+    mode !== 'bingo' && h('section', { class: 'stack' }, h('h2', {}, 'Wer spielt mit?'),
       names.map((n, i) => h('div', { class: 'player' }, h('b', {}, String(i + 1)),
-        h('input', { class: 'field', value: n, maxlength: 24, 'aria-label': `Name von Spieler oder Team ${i + 1}`, autocomplete: 'off', oninput: e => setName(i, e.target.value) }),
+        h('input', { class: 'field', value: n, maxlength: 24, onfocus: e => { if (/^Team \d+$/.test(e.target.value)) e.target.select(); }, 'aria-label': `Name von Spieler oder Team ${i + 1}`, autocomplete: 'off', oninput: e => setName(i, e.target.value) }),
         names.length > g.MIN_PLAYERS && btn('Entfernen', () => { names.splice(i, 1); save('names', names); render(); }, 'link', { 'aria-label': `${n || `Team ${i + 1}`} entfernen` }))),
       names.length < g.MAX_PLAYERS && btn('Spieler oder Team hinzufügen', () => {
         names.push(`Team ${names.length + 1}`); save('names', names); render();
       }, 'btn wide second')),
     h('section', {}, h('h2', {}, 'Welche Playlist?'),
+      h('p', { class: 'muted lead' }, 'Wähl eine oder zwei. Bei zweien kommt die Hälfte der Songs aus jeder.'),
       listError ? h('div', { class: 'stack' }, h('p', {}, listError), btn('Noch mal laden', loadPlaylists, 'btn wide second'))
         : !playlists ? h('p', { class: 'muted' }, 'Deine Playlists werden geladen …')
         : !playlists.length ? h('div', { class: 'stack' }, h('p', {}, 'Du hast noch keine eigene Playlist. Leg in Spotify eine an und lade die Liste neu.'), btn('Liste neu laden', loadPlaylists, 'btn wide second'))
@@ -133,10 +140,17 @@ function renderSetup() {
             app.querySelector('[data-key=search]')?.setSelectionRange(at, at);
           } }),
           hits.length ? h('ul', { class: 'list' }, hits.map(p => h('li', {}, h('button', {
-            type: 'button', class: 'pick', 'data-key': p.id, 'aria-pressed': String(chosen?.id === p.id), onclick: () => { chosen = p; render(); },
+            type: 'button', class: 'pick', 'data-key': p.id, 'aria-pressed': String(chosen.some(c => c.id === p.id)), onclick: () => togglePlaylist(p),
           }, p.cover ? h('img', { src: p.cover, alt: '', loading: 'lazy' }) : h('i'), h('span', {}, p.name), p.count != null && h('small', {}, `${p.count} Songs`)))))
             : h('p', { class: 'muted' }, 'Keine Playlist mit diesem Namen.'))),
-    h('div', { class: 'foot' }, btn(chosen ? 'Spiel starten' : 'Wähl eine Playlist', startGame, 'btn wide', { disabled: !chosen })));
+    h('div', { class: 'foot' }, btn(!chosen.length ? 'Wähl eine Playlist' : chosen.length > 1 ? 'Mit beiden Playlists starten' : 'Spiel starten', startGame, 'btn wide', { disabled: !chosen.length })));
+}
+
+function togglePlaylist(p) {
+  if (chosen.some(c => c.id === p.id)) chosen = chosen.filter(c => c.id !== p.id);
+  else if (chosen.length < 2) chosen = [...chosen, p];
+  else return toast('Zwei Playlists sind schon gewählt. Tipp eine davon an, um sie abzuwählen.');
+  render();
 }
 
 function renderLoading() {
@@ -147,22 +161,40 @@ function renderLoading() {
 }
 
 async function startGame() {
-  if (loading || !chosen) return;
-  loading = { name: chosen.name, done: 0, total: 0 };
+  if (loading || !chosen.length) return;
+  const title = chosen.map(c => c.name).join(' + ');
+  loading = { name: chosen[0].name, done: 0, total: 0 };
   render();
   let error;
   try {
-    const items = await sp.playlistItems(chosen.id, (done, total) => { Object.assign(loading, { done, total }); render(); });
-    const pool = g.buildPool(items.map(g.toSong), fixes);
+    const lists = [];
+    for (const c of chosen) {
+      loading = { name: c.name, done: 0, total: 0 };
+      render();
+      const items = await sp.playlistItems(c.id, (done, total) => { Object.assign(loading, { done, total }); render(); });
+      lists.push(items.map(g.toSong));
+    }
+    const pool = g.combine(lists, fixes);
+    if (lists.length > 1) {
+      const counts = [0, 1].map(i => pool.filter(s => s.src === i).length);
+      const small = counts[0] < counts[1] ? 0 : 1;
+      if (!counts[small]) throw new Error(`„${chosen[small].name}“ hat keine spielbaren Songs, die nicht auch in der anderen Playlist sind.`);
+    }
     const list = names.map((n, i) => n.trim() || `Team ${i + 1}`);
-    if (pool.length < list.length * 2) {
-      error = new Error(`Diese Playlist hat nur ${pool.length} spielbare Songs. Für ${list.length} Spieler brauchst du mindestens ${list.length * 2}.`);
-    } else {
-      deck = g.shuffle(pool).slice(0, MAX_DECK);
-      game = g.newGame(list, deck, chosen.name);
+    if (mode === 'bingo') {
+      if (!pool.length) throw new Error('Deine Auswahl hat keine spielbaren Songs.');
+      deck = g.deal(pool).slice(0, MAX_DECK);
+      game = g.newBingo(deck, title);
       started = false;
       save('deck', deck); saveGame();
-      if (pool.length < list.length * 10) toast(`Die Playlist hat ${pool.length} verschiedene Songs. Vielleicht erreicht niemand zehn Karten, dann gewinnen die meisten.`);
+    } else if (pool.length < list.length * 2) {
+      error = new Error(`Deine Auswahl hat nur ${pool.length} spielbare Songs. Für ${list.length} Spieler brauchst du mindestens ${list.length * 2}.`);
+    } else {
+      deck = g.deal(pool).slice(0, MAX_DECK);
+      game = g.newGame(list, deck, title);
+      started = false;
+      save('deck', deck); saveGame();
+      if (pool.length < list.length * 10) toast(`Deine Auswahl hat ${pool.length} verschiedene Songs. Vielleicht erreicht niemand zehn Karten, dann gewinnen die meisten.`);
     }
   } catch (e) { error = e; }
   loading = null;
@@ -178,7 +210,23 @@ const gapLabel = (years, i) => !i ? `Vor ${years[0]}` : i === years.length ? `Na
 
 const playLabel = () => busy ? 'Einen Moment …' : !started ? 'Song abspielen' : sp.isPlaying() ? 'Pause' : 'Weiterhören';
 
+const songControls = () => h('div', { class: 'row' },
+  btn(playLabel(), togglePlay, 'btn second', { id: 'play', 'data-key': 'play', disabled: busy }),
+  btn('Andere Stelle', otherSpot, 'btn second', { 'data-key': 'spot', disabled: busy || !started }));
+
+function renderBingo() {
+  show('guess' + game.pos, top('Beenden', quit),
+    h('div', { class: 'hero' }, h('p', { class: 'muted' }, `Song ${game.pos + 1} von ${deck.length}`),
+      h('h1', {}, 'Hört gut zu!'),
+      h('p', {}, 'Schreibt eure Antwort auf die Bingo-Karte. Wenn alle fertig sind, deckt ihr auf.')),
+    h('div', { class: 'foot' }, songControls(),
+      btn('Aufdecken', reveal, 'btn wide', { disabled: busy || !started }),
+      btn('Song überspringen', skip, 'link', { disabled: busy })));
+}
+
 function renderGuess() {
+  artist.lookup(deck[game.pos]); // schon beim Hören nachschlagen, zeigt noch nichts an
+  if (game.mode === 'bingo') return renderBingo();
   const p = game.players[game.turn];
   const cards = g.sorted(p.cards, fixes);
   const years = cards.map(c => g.yearOf(c, fixes));
@@ -193,9 +241,7 @@ function renderGuess() {
         h('b', {}, String(years[i])), h('span', {}, h('strong', {}, c.title), h('small', {}, c.artist)))),
       gap(i + 1)])),
     h('div', { class: 'foot' },
-      h('div', { class: 'row' },
-        btn(playLabel(), togglePlay, 'btn second', { id: 'play', 'data-key': 'play', disabled: busy }),
-        btn('Andere Stelle', otherSpot, 'btn second', { 'data-key': 'spot', disabled: busy || !started })),
+      songControls(),
       btn(game.gap == null ? 'Wähl eine Stelle' : 'Aufdecken', reveal, 'btn wide', { disabled: game.gap == null }),
       btn('Song überspringen', skip, 'link', { disabled: busy })));
 }
@@ -206,25 +252,66 @@ function reveal() {
 }
 
 function yearInput(song, onSet, cls = 'year') {
-  const input = h('input', { type: 'text', inputmode: 'numeric', maxlength: 4, 'data-key': 'year', 'aria-label': 'Erscheinungsjahr', value: String(g.yearOf(song, fixes)) });
+  const input = h('input', { type: 'text', inputmode: 'numeric', maxlength: 4, 'aria-label': 'Erscheinungsjahr', value: String(g.yearOf(song, fixes)) });
   const set = v => {
     const y = Number(v);
     if (/^\d{4}$/.test(v) && y >= 1000 && y <= new Date().getFullYear() + 1) {
       if (y === song.year) delete fixes[song.key]; else fixes[song.key] = y;
       save('years', fixes);
       input.value = y;
+      shown.textContent = y;
       onSet();
     } else input.value = g.yearOf(song, fixes);
   };
-  input.addEventListener('change', () => set(input.value.trim()));
+  // Safari schneidet große Ziffern in Eingabefeldern ab: das Feld erscheint erst beim Antippen.
+  const shown = btn(String(g.yearOf(song, fixes)), () => { shown.replaceWith(input); input.focus(); input.select(); }, 'big', { 'data-key': 'year', 'aria-label': `Jahr ${g.yearOf(song, fixes)}, antippen zum Eingeben` });
+  input.addEventListener('blur', () => { set(input.value.trim()); if (input.isConnected) input.replaceWith(shown); });
   input.addEventListener('keydown', e => { if (e.key === 'Enter') input.blur(); });
   const step = d => set(String(g.yearOf(song, fixes) + d));
   return h('div', { class: cls },
-    btn('−', () => step(-1), '', { 'aria-label': 'Ein Jahr früher', 'data-key': 'minus' }), input,
+    btn('−', () => step(-1), '', { 'aria-label': 'Ein Jahr früher', 'data-key': 'minus' }), shown,
     btn('+', () => step(1), '', { 'aria-label': 'Ein Jahr später', 'data-key': 'plus' }));
 }
 
+function whoFact(song) {
+  const kind = artist.kindOf(song);
+  const box = h('dd', { 'aria-live': 'polite' });
+  const choose = k => { artist.setKind(song, k); box.replaceWith(whoFact(song)); };
+  const other = kind === 'solo' ? 'band' : 'solo';
+  const label = { solo: 'Solo', band: 'Band' };
+  if (kind) {
+    box.append(h('span', {}, label[kind], song.guests && h('small', {}, `${artist.mainArtist(song)}, mit weiteren Interpreten`)),
+      btn('Ändern', () => choose(other), 'link', { 'aria-label': `In ${label[other]} ändern` }));
+  } else {
+    box.append('Wird gesucht …');
+    artist.lookup(song).then(found => {
+      if (!box.isConnected) return;
+      if (found) return box.replaceWith(whoFact(song));
+      box.replaceChildren(h('span', {}, 'Unbekannt'), h('span', { class: 'who' }, btn('Solo', () => choose('solo'), 'link'), btn('Band', () => choose('band'), 'link')));
+    });
+  }
+  return box;
+}
+
+function songCard(song, cls) {
+  const f = g.yearFacts(g.yearOf(song, fixes));
+  const fact = (name, value) => h('div', {}, h('dt', {}, name), value instanceof Node ? value : h('dd', {}, value));
+  return h('article', { class: cls },
+    h('header', {}, song.cover && h('img', { src: song.cover, alt: `Cover von ${song.album}` }),
+      h('div', {}, h('h2', {}, song.title), h('p', {}, song.artist))),
+    yearInput(song, render),
+    h('p', { class: 'hint' }, fixes[song.key] != null ? `Korrigiert und gespeichert. Spotify sagt ${song.year}.` : 'Jahr falsch, etwa wegen einer Neuauflage? Tipp es an.'),
+    h('dl', {}, fact('Solo oder Band', whoFact(song)), fact('Jahrzehnt', f.decade), fact('Vor oder nach 2000', f.millennium),
+      fact('Jahr ±2', f.near2), fact('Jahr ±4', f.near4), song.album && fact('Album', song.album)));
+}
+
 function renderReveal() {
+  if (game.mode === 'bingo') {
+    return show('reveal' + game.pos, top('Beenden', quit), h('h1', { class: 'solved' }, 'Aufgedeckt'), songCard(deck[game.pos], 'song plain'),
+      h('div', { class: 'foot' }, h('div', { class: 'row' },
+        started && btn(playLabel(), togglePlay, 'btn second', { id: 'play', 'data-key': 'play', disabled: busy }),
+        btn('Nächster Song', next, 'btn', { disabled: busy }))));
+  }
   const p = game.players[game.turn];
   const song = deck[game.pos];
   const ok = g.isCorrect(game, deck, fixes);
@@ -234,11 +321,7 @@ function renderReveal() {
   show('reveal' + game.pos, top('Beenden', quit), bibs(),
     h('h1', { class: 'verdict' }, ok ? 'Richtig!' : 'Daneben!'),
     h('p', {}, `${p.name} sagt: ${place[0].toLowerCase()}${place.slice(1)}. ${ok ? 'Die Karte bleibt.' : 'Die Karte ist weg.'}`),
-    h('article', { class: ok ? 'song ok' : 'song' },
-      song.cover && h('img', { src: song.cover, alt: `Cover von ${song.album}` }),
-      h('div', {}, h('h2', {}, song.title), h('p', {}, song.artist),
-        yearInput(song, render),
-        h('p', { class: 'hint' }, fixes[song.key] != null ? `Korrigiert und gespeichert. Spotify sagt ${song.year}.` : 'Jahr falsch, zum Beispiel wegen einer Neuauflage? Hier kannst du es ändern.'))),
+    songCard(song, ok ? 'song ok' : 'song'),
     h('div', { class: 'foot' }, h('div', { class: 'row' },
       started && btn(playLabel(), togglePlay, 'btn second', { id: 'play', 'data-key': 'play', disabled: busy }),
       btn(wins ? 'Zum Ergebnis' : 'Weiter', next, 'btn', { disabled: busy }))));
@@ -252,13 +335,13 @@ function editCard(song) {
 
 function next() {
   sp.pause().catch(() => {});
-  g.finishTurn(game, deck, fixes);
+  if (game.mode === 'bingo') g.skipSong(game, deck); else g.finishTurn(game, deck, fixes);
   started = false;
   saveGame(); render();
 }
 
 function skip() {
-  ask('Song überspringen?', 'Der Song kommt in diesem Spiel nicht mehr dran. Du bleibst an der Reihe.', 'Überspringen', () => {
+  ask('Song überspringen?', 'Der Song kommt in diesem Spiel nicht mehr dran. ', 'Überspringen', () => {
     sp.pause().catch(() => {});
     g.skipSong(game, deck);
     started = false;
@@ -266,7 +349,19 @@ function skip() {
   });
 }
 
+function restart() {
+  deck = g.redeal(game, deck);
+  game = game.mode === 'bingo' ? g.newBingo(deck, game.playlist)
+    : g.newGame(game.players.map(p => p.name), deck, game.playlist, (game.first + 1) % game.players.length);
+  started = false;
+  save('deck', deck); saveGame(); render();
+}
+
 function renderEnd() {
+  const buttons = h('div', { class: 'foot' }, btn('Noch eine Runde', restart), btn('Andere Playlist oder Spielart', endGame, 'btn wide second'));
+  if (game.mode === 'bingo') {
+    return show('end', top(), h('div', { class: 'hero' }, h('h1', {}, 'Alle Songs gespielt'), heroArt(), h('p', {}, 'Mischt neu oder nehmt eine andere Playlist.')), buttons);
+  }
   const best = g.winners(game);
   const rank = [...game.players].sort((a, b) => b.cards.length - a.cards.length);
   const won = rank[0].cards.length >= g.GOAL;
@@ -276,12 +371,7 @@ function renderEnd() {
       heroArt(),
       !won && h('p', {}, 'Alle Songs sind gespielt. Es zählen die meisten Karten.'),
       h('ol', { class: 'rank' }, rank.map(p => h('li', { class: best.includes(p) && 'first' }, h('span', {}, p.name), h('b', {}, `${p.cards.length} Karten`))))),
-    h('div', { class: 'foot' }, btn('Noch eine Runde', () => {
-      deck = g.redeal(game, deck);
-      game = g.newGame(game.players.map(p => p.name), deck, game.playlist, (game.first + 1) % game.players.length);
-      started = false;
-      save('deck', deck); saveGame(); render();
-    }), btn('Andere Playlist oder Spieler', endGame, 'btn wide second')));
+    buttons);
 }
 
 function endGame() {
@@ -381,7 +471,7 @@ function settings() {
     sp.isLoggedIn() && btn('Von Spotify abmelden', () => { sp.pause().catch(() => {}); sp.logout(); signedOut(); closeDialog(); render(); }, 'btn wide second'),
     btn('Schließen', closeDialog, 'btn wide second'));
 }
-function signedOut() { playlists = null; chosen = null; listError = ''; started = false; }
+function signedOut() { playlists = null; chosen = []; listError = ''; started = false; }
 
 /* ---------- Start ---------- */
 let startError = null;

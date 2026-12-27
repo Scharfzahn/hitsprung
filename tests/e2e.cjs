@@ -13,11 +13,11 @@ addListener(e,f){this.l[e]=f} connect(){setTimeout(()=>${broken ? "this.l.initia
 disconnect(){} activateElement(){window.__act=1;return Promise.resolve()} async getCurrentState(){this.pos+=250;return{paused:this.paused,position:this.pos}}
 async pause(){this.paused=true;this.l.player_state_changed({paused:true})} async resume(){this.paused=false;this.l.player_state_changed({paused:false})}}};onSpotifyWebPlaybackSDKReady()`;
 
-async function run(browser, base, broken) {
+async function run(browser, base, broken, bingo) {
   const ctx = await browser.newContext({ ...devices['Pixel 7'] });
   ctx.setDefaultTimeout(6000);
   const page = await ctx.newPage(), errors = [], plays = [], offsets = [];
-  let challenge, remoteOn = false, limited = false;
+  let mbBusy = true, challenge, remoteOn = false, limited = false;
   page.on('pageerror', e => { errors.push(e.message); console.error('Seitenfehler:', e.message); });
   const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
   await ctx.route(/sdk\.scdn\.co/, r => r.fulfill({ contentType: 'text/javascript', body: sdk(broken) }));
@@ -32,7 +32,7 @@ async function run(browser, base, broken) {
     assert.equal(crypto.createHash('sha256').update(q.get('code_verifier')).digest('base64url'), challenge); assert.ok(!q.has('client_secret'));
     r.fulfill({ headers: cors, json: { access_token: 'T', refresh_token: 'R', expires_in: 3600 } });
   });
-  const tracks = Array.from({ length: 120 }, (_, i) => ({ item: { type: 'track', uri: 'spotify:track:' + i, name: 'Geheimtitel ' + i, duration_ms: 200000, artists: [{ name: 'Künstlerin ' + i }], album: { name: 'Album', release_date: String(1960 + i % 60), images: [] } } }));
+  const tracks = Array.from({ length: 120 }, (_, i) => ({ item: { type: 'track', uri: 'spotify:track:' + i, name: 'Geheimtitel ' + i, duration_ms: 200000, artists: [{ id: 'a' + i, name: 'Künstlerin ' + i }], album: { name: 'Album', release_date: String(1960 + i % 60), images: [] } } }));
   await ctx.route(/api\.spotify\.com/, r => {
     const q = r.request(), u = new URL(q.url()), p = u.pathname.slice(3), json = j => r.fulfill({ headers: cors, json: j });
     if (q.method() === 'OPTIONS') return r.fulfill({ status: 204, headers: cors });
@@ -42,28 +42,48 @@ async function run(browser, base, broken) {
       if (!limited) { limited = true; return r.fulfill({ status: 429, headers: { ...cors, 'retry-after': '1' } }); }
       const o = +u.searchParams.get('offset'); offsets.push(o); return json({ total: 120, items: tracks.slice(o, o + 50) });
     }
+    if (p === '/playlists/c/items') return json({ total: 40, items: Array.from({ length: 40 }, (_, i) => ({ item: { ...tracks[i].item, uri: 'spotify:track:c' + i, name: 'Roadsong ' + i } })) });
     if (p === '/me/player/devices') return json({ devices: remoteOn ? [{ id: 'box', name: 'Küche', is_active: false }, { id: 'tv', name: 'Fernseher', is_active: false }] : [] });
     if (p === '/me/player/play' && q.postData()) { plays.push({ d: u.searchParams.get('device_id'), ...q.postDataJSON() }); page.evaluate(() => { if (window.__p) window.__p.paused = false; }); }
     return r.fulfill({ status: 204, headers: cors });
   });
+  await ctx.route(/musicbrainz\.org/, r => {
+    const u = new URL(r.request().url());
+    if (mbBusy) { mbBusy = false; return r.fulfill({ status: 503, headers: cors, body: '{}' }); }
+    if (bingo) return r.fulfill({ status: 404, headers: cors, body: '{}' });
+    assert.ok(u.searchParams.get('resource').startsWith('https://open.spotify.com/artist/a'));
+    r.fulfill({ headers: cors, json: { relations: [{ artist: { type: 'Person' } }] } });
+  });
+  const setYear = async y => { await page.getByRole('button', { name: /antippen zum Eingeben/ }).click(); await page.getByLabel('Erscheinungsjahr').fill(String(y)); await page.getByLabel('Erscheinungsjahr').press('Enter'); };
   const click = n => page.getByRole('button', { name: n, exact: true }).click();
   const shot = async n => {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Seite läuft seitlich über: ' + n);
-    if (out && !broken) await page.screenshot({ path: `${out}/${n}.png`, scale: 'css' });
+    if (out && !broken) await page.screenshot({ path: `${out}/${bingo ? 'b' : ''}${n}.png`, scale: 'css', fullPage: true });
   };
 
   await page.goto(base); await page.waitForTimeout(1100); await shot('1-start');
   await click('Mit Spotify anmelden');
   await page.getByText('Partymix').waitFor();
   assert.equal(page.url(), base); assert.equal(await page.getByText('Fremde Liste').count(), 0);
-  await page.getByText('Partymix').click(); await shot('2-setup');
-  await click('Spiel starten'); await click('Song abspielen');
+  if (bingo) await page.getByRole('button', { name: /^Bingo/ }).click();
+  await page.getByText('Partymix').click(); if (bingo) await page.getByText('Roadtrip Süden').click(); await shot('2-setup');
+  await click(bingo ? 'Mit beiden Playlists starten' : 'Spiel starten'); await click('Song abspielen');
   if (broken) {
     await page.getByText('Gerade ist kein Gerät erreichbar').waitFor(); remoteOn = true;
     await click('Neu suchen'); await click('Küche'); await click('Pause'); await click('Weiterhören');
     assert.equal(plays[0].d, 'box'); await ctx.close(); assert.deepEqual(errors, []); return;
   }
   await page.getByRole('button', { name: 'Pause', exact: true }).waitFor();
+  if (bingo) {
+    await shot('3-raten'); await click('Aufdecken');
+    await page.getByText('Unbekannt').waitFor(); await click('Band');
+    assert.equal(await page.locator('dd').first().locator('span').innerText(), 'Band');
+    await setYear(2014); await page.getByText('2010 bis 2018').waitFor(); await page.getByText('Nach 2000', { exact: true }).waitFor(); await shot('4-aufgedeckt');
+    await page.reload(); assert.equal(await page.locator('dd').first().locator('span').innerText(), 'Band');
+    await click('Nächster Song'); await page.getByText('Song 2 von 160').waitFor();
+    const d = await page.evaluate(() => JSON.parse(localStorage['hitsprung.deck'])); assert.equal(d.slice(0, 80).filter(x => x.title.startsWith('Roadsong')).length, 40);
+    assert.deepEqual(errors, []); return ctx.close();
+  }
   assert.deepEqual(offsets, [0, 50, 100]); assert.equal(plays[0].d, 'web'); assert.ok(await page.evaluate(() => window.__act));
   const st = () => page.evaluate(() => ({ g: JSON.parse(localStorage['hitsprung.game']), d: JSON.parse(localStorage['hitsprung.deck']), y: JSON.parse(localStorage['hitsprung.years'] || '{}') }));
   let s = await st(); const cur = s.d[s.g.pos];
@@ -74,9 +94,9 @@ async function run(browser, base, broken) {
   await page.reload(); assert.equal(await page.locator('.gap[aria-pressed=true]').count(), 1);
   await click('Aufdecken'); await page.getByText(cur.title, { exact: true }).waitFor();
   const own = s.g.players[0].cards[0].year;
-  await page.getByLabel('Erscheinungsjahr').fill(String(own + 5 > 2026 ? 2026 : own + 5)); await page.getByLabel('Erscheinungsjahr').press('Enter');
+  await setYear(own + 5);
   await page.getByText('Daneben!').waitFor(); await shot('4-daneben');
-  await page.getByLabel('Erscheinungsjahr').fill(String(own - 5)); await page.getByLabel('Erscheinungsjahr').press('Enter');
+  assert.equal(await page.locator('dd').first().locator('span').innerText(), 'Solo'); await setYear(own - 5);
   await page.getByText('Richtig!').waitFor(); await page.reload(); await page.getByText('Richtig!').waitFor(); await shot('5-richtig');
   s = await st(); assert.equal(s.y[cur.key], own - 5);
   await click('Weiter'); s = await st(); assert.equal(s.g.players[0].cards.length, 2); assert.equal(s.g.turn, 1);
@@ -94,7 +114,7 @@ async function run(browser, base, broken) {
 server.listen(0, async () => {
   const base = `http://localhost:${server.address().port}/`, browser = await chromium.launch();
   let code = 0;
-  try { await Promise.all([run(browser, base, false).then(() => console.log('Browser-Wiedergabe: ok')), run(browser, base, true).then(() => console.log('Spotify-App als Ersatz: ok'))]); }
+  try { await Promise.all([run(browser, base, false).then(() => console.log('Browser-Wiedergabe: ok')), run(browser, base, false, true).then(() => console.log('Bingo: ok')), run(browser, base, true).then(() => console.log('Spotify-App als Ersatz: ok'))]); }
   catch (e) { console.error(e); code = 1; }
   await browser.close(); server.close(); process.exit(code);
 });

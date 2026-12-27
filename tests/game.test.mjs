@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as g from '../js/game.js';
+import * as a from '../js/artist.js';
 
 const song = (n, year) => ({ key: 's' + n, uri: 'u' + n, title: 'T' + n, artist: 'A', year, ms: 200000 });
 
@@ -65,4 +66,36 @@ test('Korrektur ändert das Ergebnis, leerer Stapel beendet das Spiel', () => {
   g.finishTurn(game, deck, { s3: 1971 });
   assert.equal(game.phase, 'end');
   assert.equal(game.players[0].cards.length, 2);
+});
+
+test('Bingo: Angaben zum Jahr und jeder Song nur einmal', () => {
+  assert.deepEqual(g.yearFacts(2014), { decade: '2010er', millennium: 'Nach 2000', near2: '2012 bis 2016', near4: '2010 bis 2018' });
+  assert.equal(g.yearFacts(1999).millennium, 'Vor 2000');
+  assert.equal(g.yearFacts(2000).millennium, 'Genau 2000');
+  const deck = [song(1, 1980), song(2, 1990)], game = g.newBingo(deck, 'P');
+  g.skipSong(game, deck); assert.equal(game.pos, 1);
+  g.skipSong(game, deck); assert.equal(game.phase, 'end');
+});
+
+test('Solo oder Band: nur eindeutige, passende Treffer zählen', () => {
+  const hit = (name, type, score = 100) => ({ name, type, score });
+  assert.equal(a.kindFromSearch([hit('Avicii', 'Person')], 'Avicii'), 'solo');
+  assert.equal(a.kindFromSearch([hit('Die Ärzte', 'Group')], 'die ärzte'), 'band');
+  assert.equal(a.kindFromSearch([hit('Nena', 'Group'), hit('Nena', 'Person', 95)], 'Nena'), null);
+  assert.equal(a.kindFromSearch([hit('Anders', 'Person')], 'Avicii'), null);
+  assert.equal(a.kindFromSearch(undefined, 'X'), null);
+});
+
+test('Zwei Playlists: halb und halb, ohne Doppelte, auch in der nächsten Runde', () => {
+  const A = Array.from({ length: 50 }, (_, i) => song(i, 1960 + i)), B = Array.from({ length: 20 }, (_, i) => song(40 + i, 1950 + i));
+  const pool = g.combine([A, B], {});
+  assert.equal(pool.length, 60);
+  assert.equal(new Set(pool.map(s => s.key)).size, 60);
+  assert.equal(pool.filter(s => s.src === 1).length, 20); // gemeinsame Songs zählen zur kleineren
+  assert.equal(pool.find(s => s.key === 's40').year, 1950); // älteste Fassung
+  const deck = g.deal(pool);
+  for (let i = 0; i < 40; i += 2) assert.equal(deck[i].src + deck[i + 1].src, 1);
+  assert.equal(g.combine([A], {}).length, 50);
+  const again = g.redeal({ pos: 20 }, deck);
+  for (let i = 0; i < 20; i += 2) assert.equal(again[i].src + again[i + 1].src, 1);
 });
