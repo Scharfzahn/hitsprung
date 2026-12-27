@@ -91,7 +91,7 @@ async function run(browser, base, broken, bingo, find) {
   }
   await page.getByRole('button', { name: 'Pause', exact: true }).waitFor();
   if (bingo) {
-    await shot('3-raten'); await click('Aufdecken');
+    await page.waitForTimeout(700); await shot('3-raten'); await click('Aufdecken');
     await page.getByText('Unbekannt').waitFor(); await click('Band');
     assert.equal(await page.locator('dd').first().locator('span').innerText(), 'Band');
     await setYear(2014); await page.getByText('2010 bis 2018').waitFor(); await page.getByText('Nach 2000', { exact: true }).waitFor(); await shot('4-aufgedeckt');
@@ -115,12 +115,13 @@ async function run(browser, base, broken, bingo, find) {
   assert.equal(await page.locator('dd').first().locator('span').innerText(), 'Solo'); await setYear(own - 5);
   await page.getByText('Richtig!').waitFor(); await page.reload(); await page.getByText('Richtig!').waitFor(); await shot('5-richtig');
   s = await st(); assert.equal(s.y[cur.key], own - 5);
-  await click('Weiter'); s = await st(); assert.equal(s.g.players[0].cards.length, 2); assert.equal(s.g.turn, 1);
+  await click('Weiter'); s = await st(); await page.waitForTimeout(650); await shot('5a-wechsel'); await page.waitForTimeout(1300); await shot('5b-team2'); assert.equal(s.g.players[0].cards.length, 2); assert.equal(s.g.turn, 1);
   for (let i = 0; i < 80 && s.g.phase !== 'end'; i++) { // alle ordnen richtig ein
     const yr = x => s.y[x.key] ?? x.year, y = s.g.players[s.g.turn].cards.map(yr).sort((a, b) => a - b), t = yr(s.d[s.g.pos]);
     await page.locator('.gap').nth(y.filter(v => v < t).length).click();
     if (y.length === 6) await shot('6-lang');
     await click('Aufdecken'); await page.getByText('Richtig!').waitFor();
+    if (i === 0) for (const t of [250, 700, 850]) { await page.waitForTimeout(t); await shot('6-flip' + t); }
     await page.getByRole('button', { name: /^(Weiter|Zum Ergebnis)$/ }).click(); s = await st();
   }
   await page.getByText('Team 1 gewinnt!').waitFor(); await page.waitForTimeout(1100); await shot('7-ende');
@@ -138,6 +139,7 @@ async function run(browser, base, broken, bingo, find) {
   await click('Einstellungen'); await shot('8-einstellungen');
   assert.deepEqual(errors, []); await ctx.close();
 }
+
 server.listen(0, async () => {
   const base = `http://localhost:${server.address().port}/`, browser = await chromium.launch();
   let code = 0;

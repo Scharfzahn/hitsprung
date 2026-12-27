@@ -1,6 +1,7 @@
 import * as sp from './spotify.js';
 import * as g from './game.js';
 import * as artist from './artist.js';
+import * as fx from './effects.js';
 
 const app = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
@@ -37,6 +38,7 @@ function markPlayed(song) {
 let playlists = null, listError = '', chosen = [], search = '', loading = null;
 let started = false; // Song seit dem Laden der Seite gestartet?
 let busy = false, screen = 'start';
+let flip = false, scored = null; // einmalige Animationen für den nächsten Bildschirm
 const saveGame = () => save('game', game);
 
 /* ---------- DOM-Helfer: Texte landen nie als HTML in der Seite ---------- */
@@ -59,6 +61,8 @@ function show(name, ...kids) {
   const changed = screen !== name;
   screen = name;
   app.classList.toggle('fresh', changed);
+  app.classList.toggle('playing', started && sp.isPlaying());
+  if (changed) fx.stopConfetti();
   app.replaceChildren(...kids.flat().filter(Boolean));
   if (changed) scrollTo(0, 0);
   else {
@@ -88,6 +92,7 @@ function ask(title, text, yes, action) {
 
 /* ---------- Bildschirme ---------- */
 function render() {
+  fx.setTheme(fx.colorOf(!game ? 0 : game.mode === 'bingo' ? game.pos : game.phase === 'end' ? game.players.indexOf(g.winners(game)[0]) : game.turn));
   if (loading) return renderLoading();
   if (game?.phase === 'guess') return renderGuess();
   if (game?.phase === 'reveal') return renderReveal();
@@ -100,17 +105,23 @@ const top = (label, action) => h('header', { class: 'top' },
   h('span', { class: 'brand' }, 'Hitsprung'),
   h('div', {}, label && btn(label, action, 'link'), ' ', btn('Einstellungen', settings, 'link')));
 
-function heroArt() {
+// Schallplatte: verrät nichts, dreht sich aber, solange der Song läuft.
+const disc = big => h('div', { class: big ? 'disc big' : 'disc', 'aria-hidden': 'true' }, h('i', { style: fx.inPhase(2400) }), h('b', {}, '?'));
+const equalizer = () => h('div', { class: 'eq', 'aria-hidden': 'true' }, Array.from({ length: 32 }, (_, i) => h('i', { style: `--c:${fx.BRIGHT[i % 5]};${fx.inPhase(900 + i * 37 % 500, i * 211)};animation-duration:${900 + i * 37 % 500}ms` })));
+
+function heroArt(steady) {
   const t = document.createElement('template');
   const ticks = Array.from({ length: 41 }, (_, i) => `<path d="M${i * 9} 102v${i % 5 ? 7 : 15}"/>`).join('');
-  t.innerHTML = `<svg viewBox="0 0 360 126" aria-hidden="true"><path class="hop" d="M30 92C100 -24 220 -24 300 88" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round"/><path d="M0 102h360v24H0z" fill="#ffc936"/><g stroke="#13264a" stroke-width="2">${ticks}</g><circle class="lander" r="10" fill="#fff"/></svg>`;
+  const rings = fx.BRIGHT.map((c, i) => { const r = 120 - i * 17; return `<path class="ring" pathLength="1" style="--i:${i}" d="M${166 - r} 130A${r} ${r} 0 0 1 ${166 + r} 130" fill="none" stroke="${c}" stroke-width="17"/>`; }).join('');
+  t.innerHTML = `<svg class="hero-svg${steady ? '' : ' draw'}" viewBox="0 -46 360 200" aria-hidden="true">${rings}<path d="M0 129h360v25H0z" fill="#ffc936"/><g stroke="#13264a" stroke-width="2" transform="translate(0 27)">${ticks}</g><circle class="lander" r="11" fill="#fff"/></svg>`;
+  if (steady) t.content.querySelector('.lander').style = fx.inPhase(3600);
   return t.content.firstChild;
 }
 
 function renderStart() {
   show('start', top(),
     h('div', { class: 'hero' },
-      h('h1', {}, 'Hitsprung'), heroArt(),
+      h('h1', { class: 'logo', 'aria-label': 'Hitsprung' }, [...'Hitsprung'].map((c, i) => h('span', { 'aria-hidden': 'true', style: `--i:${i}` }, c))), heroArt(),
       h('p', {}, 'Song hören, Jahr schätzen, in die Zeitleiste einordnen. Wer zuerst zehn Karten hat, gewinnt.')),
     h('div', { class: 'foot' },
       btn('Mit Spotify anmelden', () => sp.login().catch(fail)),
@@ -131,19 +142,19 @@ function renderSetup() {
   const hits = (playlists ?? []).filter(p => p.name.toLowerCase().includes(search.toLowerCase()));
   show('setup', top(),
     h('section', {}, h('h2', {}, 'Was spielt ihr?'),
-      h('div', { class: 'modes' }, [['timeline', 'Zeitleiste', 'Songs nach Jahr einordnen'], ['bingo', 'Bingo', 'Für eure Hitster-Bingo-Karten']].map(([id, t, sub]) =>
-        h('button', { type: 'button', class: 'pick', 'data-key': id, 'aria-pressed': String(mode === id), onclick: () => { mode = id; save('mode', mode); render(); } },
+      h('div', { class: 'modes' }, [['timeline', 'Zeitleiste', 'Songs nach Jahr einordnen'], ['bingo', 'Bingo', 'Für eure Hitster-Bingo-Karten']].map(([id, t, sub], i) =>
+        h('button', { type: 'button', class: 'pick', style: `--c:${fx.colorOf(i + 1)}`, 'data-key': id, 'aria-pressed': String(mode === id), onclick: () => { mode = id; save('mode', mode); render(); } },
           h('span', {}, t, h('small', {}, sub)))))),
     mode !== 'bingo' && h('section', { class: 'stack' }, h('h2', {}, 'Wer spielt mit?'),
-      names.map((n, i) => h('div', { class: 'player' }, h('b', {}, String(i + 1)),
+      names.map((n, i) => h('div', { class: 'player' }, h('b', { style: `--c:${fx.colorOf(i)}` }, String(i + 1)),
         h('input', { class: 'field', value: n, maxlength: 24, onfocus: e => { if (/^Team \d+$/.test(e.target.value)) e.target.select(); }, 'aria-label': `Name von Spieler oder Team ${i + 1}`, autocomplete: 'off', oninput: e => setName(i, e.target.value) }),
         names.length > g.MIN_PLAYERS && btn('Entfernen', () => { names.splice(i, 1); save('names', names); render(); }, 'link', { 'aria-label': `${n || `Team ${i + 1}`} entfernen` }))),
       names.length < g.MAX_PLAYERS && btn('Spieler oder Team hinzufügen', () => {
         names.push(`Team ${names.length + 1}`); save('names', names); render();
       }, 'btn wide second')),
     h('section', {}, h('h2', {}, 'Woher kommen die Songs?'),
-      h('div', { class: 'modes' }, [['playlists', 'Meine Playlists', 'Eine oder zwei auswählen'], ['search', 'Spotify-Suche', 'Bekannte Songs nach Jahren, ohne Playlist']].map(([id, t, sub]) =>
-        h('button', { type: 'button', class: 'pick', 'data-key': id, 'aria-pressed': String(source === id), onclick: () => { source = id; save('source', source); render(); } },
+      h('div', { class: 'modes' }, [['playlists', 'Meine Playlists', 'Eine oder zwei auswählen'], ['search', 'Spotify-Suche', 'Bekannte Songs nach Jahren, ohne Playlist']].map(([id, t, sub], i) =>
+        h('button', { type: 'button', class: 'pick', style: `--c:${fx.colorOf(i + 3)}`, 'data-key': id, 'aria-pressed': String(source === id), onclick: () => { source = id; save('source', source); render(); } },
           h('span', {}, t, h('small', {}, sub)))))),
     yearSection(),
     source === 'playlists' && h('section', {}, h('h2', {}, 'Welche Playlist?'),
@@ -157,7 +168,7 @@ function renderSetup() {
             search = e.target.value; const at = e.target.selectionStart; render();
             app.querySelector('[data-key=search]')?.setSelectionRange(at, at);
           } }),
-          hits.length ? h('ul', { class: 'list' }, hits.map(p => h('li', {}, h('button', {
+          hits.length ? h('ul', { class: 'list' }, hits.map((p, i) => h('li', { style: `--i:${i};--c:${fx.colorOf(i + 1)}` }, h('button', {
             type: 'button', class: 'pick', 'data-key': p.id, 'aria-pressed': String(chosen.some(c => c.id === p.id)), onclick: () => togglePlaylist(p),
           }, p.cover ? h('img', { src: p.cover, alt: '', loading: 'lazy' }) : h('i'), h('span', {}, p.name), p.count != null && h('small', {}, `${p.count} Songs`)))))
             : h('p', { class: 'muted' }, 'Keine Playlist mit diesem Namen.'))),
@@ -201,7 +212,7 @@ function togglePlaylist(p) {
 }
 
 function renderLoading() {
-  show('loading', top(), h('div', { class: 'hero' },
+  show('loading', top(), h('div', { class: 'hero' }, heroArt(true),
     h('h2', {}, loading.text ?? `„${loading.name}“ wird geladen`),
     h('progress', { max: loading.total || 1, value: loading.done, 'aria-label': 'Songs geladen' }),
     h('p', { class: 'muted' }, loading.total ? loading.text ? `${loading.done} von ${loading.total} Suchen fertig` : `${loading.done} von ${loading.total} Songs` : 'Einen Moment …')));
@@ -269,13 +280,14 @@ function begin(songs, setup) {
   game.size = next.size;
   started = false;
   save('deck', deck); saveGame(); render();
+  callTeam();
   const groups = list => new Set(list.map(s => s.src ?? 0)).size;
   if (groups(deck.slice(0, next.size)) < groups(songs)) toast('Aus einem Teil deiner Auswahl sind alle Songs schon gespielt. Halb und halb klappt deshalb nicht mehr.');
   else if (!bingo && next.size < setup.names.length * 10) toast(`Es sind noch ${next.size} neue Songs da. Vielleicht erreicht niemand zehn Karten, dann gewinnen die meisten.`);
 }
 
 const bibs = () => h('ul', { class: 'bibs', 'aria-label': 'Kartenstand' }, game.players.map((p, i) =>
-  h('li', { class: 'bib', 'aria-current': i === game.turn && 'true' }, h('b', {}, String(p.cards.length)), h('span', {}, p.name))));
+  h('li', { class: i === scored ? 'bib up' : 'bib', style: `--c:${fx.colorOf(i)}`, 'aria-current': i === game.turn && 'true' }, h('b', {}, String(p.cards.length)), h('span', {}, p.name))));
 
 const gapLabel = (years, i) => !i ? `Vor ${years[0]}` : i === years.length ? `Nach ${years[i - 1]}`
   : years[i - 1] === years[i] ? `Auch ${years[i]}` : `Zwischen ${years[i - 1]} und ${years[i]}`;
@@ -288,10 +300,10 @@ const songControls = () => h('div', { class: 'row' },
 
 function renderBingo() {
   show('guess' + game.pos, top('Beenden', quit),
-    h('div', { class: 'hero' }, h('p', { class: 'muted' }, `Song ${game.pos + 1} von ${game.size ?? deck.length}`),
+    h('div', { class: 'hero bingo' }, disc(true), h('p', { class: 'muted' }, `Song ${game.pos + 1} von ${game.size ?? deck.length}`),
       h('h1', {}, 'Hört gut zu!'),
       h('p', {}, 'Schreibt eure Antwort auf die Bingo-Karte. Wenn alle fertig sind, deckt ihr auf.')),
-    h('div', { class: 'foot' }, songControls(),
+    h('div', { class: 'foot' }, equalizer(), songControls(),
       btn('Aufdecken', reveal, 'btn wide', { disabled: busy || !started }),
       btn('Song überspringen', skip, 'link', { disabled: busy })));
 }
@@ -307,21 +319,29 @@ function renderGuess() {
     onclick: () => { game.gap = i; saveGame(); render(); },
   }, gapLabel(years, i)));
   show('guess' + game.pos, top('Beenden', quit), bibs(),
-    h('div', { class: 'turn' }, h('h1', {}, p.name), h('p', { class: 'muted' }, 'Wo gehört der Song in deine Zeitleiste?')),
+    h('div', { class: 'turn' }, h('div', {}, h('h1', {}, p.name), h('p', { class: 'muted' }, 'Wo gehört der Song in deine Zeitleiste?')), disc()),
     h('ol', { class: 'tape' }, gap(0), cards.map((c, i) => [
-      h('li', {}, h('button', { type: 'button', class: 'card', 'aria-label': `${years[i]}, ${c.title} von ${c.artist}. Jahr korrigieren`, onclick: () => editCard(c) },
+      h('li', { style: `--i:${i};--c:${fx.decadeColor(years[i])}` }, h('button', { type: 'button', class: 'card', 'aria-label': `${years[i]}, ${c.title} von ${c.artist}. Jahr korrigieren`, onclick: () => editCard(c) },
         h('b', {}, String(years[i])), h('span', {}, h('strong', {}, c.title), h('small', {}, c.artist)))),
       gap(i + 1)])),
-    h('div', { class: 'foot' },
+    h('div', { class: 'foot' }, equalizer(),
       songControls(),
-      btn(game.gap == null ? 'Wähl eine Stelle' : 'Aufdecken', reveal, 'btn wide', { disabled: game.gap == null }),
+      btn(game.gap == null ? 'Wähl eine Stelle' : 'Aufdecken', reveal, game.gap == null ? 'btn wide' : 'btn wide go', { disabled: game.gap == null }),
       btn('Song überspringen', skip, 'link', { disabled: busy })));
 }
 
 function reveal() {
   game.phase = 'reveal';
   markPlayed(deck[game.pos]);
+  flip = !fx.calm();
   saveGame(); render();
+  if (!flip) return;
+  flip = false;
+  const shown = screen;
+  fx.rollYear(app.querySelector('.year .big'), g.yearOf(deck[game.pos], fixes), 500, 900);
+  if (game.mode !== 'bingo' && g.isCorrect(game, deck, fixes)) setTimeout(() => {
+    if (screen === shown && g.isCorrect(game, deck, fixes)) fx.confetti();
+  }, 1450);
 }
 
 function yearInput(song, onSet, cls = 'year') {
@@ -369,7 +389,8 @@ function whoFact(song) {
 function songCard(song, cls) {
   const f = g.yearFacts(g.yearOf(song, fixes));
   const fact = (name, value) => h('div', {}, h('dt', {}, name), value instanceof Node ? value : h('dd', {}, value));
-  return h('article', { class: cls },
+  return h('article', { class: flip ? `${cls} flip` : cls },
+    flip && h('div', { class: 'back', 'aria-hidden': 'true' }, '?'),
     h('header', {}, song.cover && h('img', { src: song.cover, alt: `Cover von ${song.album}` }),
       h('div', {}, h('h2', {}, song.title), h('p', {}, song.artist))),
     yearInput(song, render),
@@ -392,7 +413,7 @@ function renderReveal() {
   const wins = ok && p.cards.length + 1 >= g.GOAL;
   const place = gapLabel(years, game.gap);
   show('reveal' + game.pos, top('Beenden', quit), bibs(),
-    h('h1', { class: 'verdict' }, ok ? 'Richtig!' : 'Daneben!'),
+    h('h1', { class: `verdict ${ok ? 'yes' : 'no'}${flip ? ' late' : ''}` }, ok ? 'Richtig!' : 'Daneben!'),
     h('p', {}, `${p.name} sagt: ${place[0].toLowerCase()}${place.slice(1)}. ${ok ? 'Die Karte bleibt.' : 'Die Karte ist weg.'}`),
     songCard(song, ok ? 'song ok' : 'song'),
     h('div', { class: 'foot' }, h('div', { class: 'row' },
@@ -406,11 +427,20 @@ function editCard(song) {
     btn('Fertig', closeDialog));
 }
 
+function callTeam() {
+  if (game.phase === 'guess' && game.mode !== 'bingo') fx.wipe(game.players[game.turn].name, fx.colorOf(game.turn));
+}
+
 function next() {
   sp.pause().catch(() => {});
+  const who = game.turn;
+  scored = game.mode !== 'bingo' && g.isCorrect(game, deck, fixes) ? who : null;
   if (game.mode === 'bingo') g.skipSong(game, deck); else g.finishTurn(game, deck, fixes);
   started = false;
   saveGame(); render();
+  scored = null;
+  callTeam();
+  if (game.phase === 'end' && game.mode !== 'bingo') fx.confetti({ count: 200, ms: 4200, y: 0.45 });
 }
 
 function skip() {
@@ -429,6 +459,14 @@ function restart() {
   });
 }
 
+function podium(rank) {
+  const place = p => 1 + rank.filter(o => o.cards.length > p.cards.length).length;
+  const top3 = rank.slice(0, 3);
+  return h('ol', { class: 'podium' }, [top3[1], top3[0], top3[2]].filter(Boolean).map(p =>
+    h('li', { class: `place${place(p)}`, style: `--c:${fx.colorOf(game.players.indexOf(p))}`, 'aria-label': `Platz ${place(p)}: ${p.name}, ${p.cards.length} Karten` },
+      h('span', {}, p.name), h('div', {}, h('b', {}, String(place(p))), h('small', {}, `${p.cards.length} Karten`)))));
+}
+
 function renderEnd() {
   const buttons = h('div', { class: 'foot' }, btn('Noch eine Runde', restart), btn('Andere Playlist oder Spielart', endGame, 'btn wide second'));
   if (game.mode === 'bingo') {
@@ -440,9 +478,9 @@ function renderEnd() {
   show('end', top(),
     h('div', { class: 'hero' },
       h('h1', { style: 'font-size:clamp(48px,15vw,84px)' }, best.length === 1 ? `${best[0].name} gewinnt!` : 'Unentschieden!'),
-      heroArt(),
+      podium(rank),
       !won && h('p', {}, 'Alle neuen Songs sind gespielt. Es zählen die meisten Karten.'),
-      h('ol', { class: 'rank' }, rank.map(p => h('li', { class: best.includes(p) && 'first' }, h('span', {}, p.name), h('b', {}, `${p.cards.length} Karten`))))),
+      rank.length > 3 && h('ol', { class: 'rank', start: 4 }, rank.slice(3).map(p => h('li', { class: best.includes(p) && 'first' }, h('span', {}, p.name), h('b', {}, `${p.cards.length} Karten`))))),
     buttons);
 }
 
@@ -515,7 +553,9 @@ async function pickDevice(message) {
     btn('Schließen', closeDialog, 'btn wide second'));
 }
 
-sp.onPlayback(() => { const b = document.querySelector('#play'); if (b && !busy) b.textContent = playLabel(); });
+sp.onPlayback(() => {
+  app.classList.toggle('playing', started && sp.isPlaying());
+  const b = document.querySelector('#play'); if (b && !busy) b.textContent = playLabel(); });
 
 /* ---------- Einstellungen ---------- */
 function settings() {
