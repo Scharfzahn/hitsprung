@@ -19,6 +19,9 @@ let game = load('game', null);
 let deck = load('deck', []);
 let fixes = load('years', {});
 let mode = load('mode', 'timeline');
+let source = load('source', 'playlists');
+const thisYear = new Date().getFullYear();
+let years = load('range', { from: g.OLDEST, to: null, half: false }); // to: null = bis heute
 let names = load('names', ['Team 1', 'Team 2']);
 if (!game || game.v !== 1 || !deck.length) game = null;
 
@@ -129,7 +132,12 @@ function renderSetup() {
       names.length < g.MAX_PLAYERS && btn('Spieler oder Team hinzufügen', () => {
         names.push(`Team ${names.length + 1}`); save('names', names); render();
       }, 'btn wide second')),
-    h('section', {}, h('h2', {}, 'Welche Playlist?'),
+    h('section', {}, h('h2', {}, 'Woher kommen die Songs?'),
+      h('div', { class: 'modes' }, [['playlists', 'Meine Playlists', 'Eine oder zwei auswählen'], ['search', 'Spotify-Suche', 'Bekannte Songs nach Jahren, ohne Playlist']].map(([id, t, sub]) =>
+        h('button', { type: 'button', class: 'pick', 'data-key': id, 'aria-pressed': String(source === id), onclick: () => { source = id; save('source', source); render(); } },
+          h('span', {}, t, h('small', {}, sub)))))),
+    yearSection(),
+    source === 'playlists' && h('section', {}, h('h2', {}, 'Welche Playlist?'),
       h('p', { class: 'muted lead' }, 'Wähl eine oder zwei. Bei zweien kommt die Hälfte der Songs aus jeder.'),
       listError ? h('div', { class: 'stack' }, h('p', {}, listError), btn('Noch mal laden', loadPlaylists, 'btn wide second'))
         : !playlists ? h('p', { class: 'muted' }, 'Deine Playlists werden geladen …')
@@ -143,7 +151,26 @@ function renderSetup() {
             type: 'button', class: 'pick', 'data-key': p.id, 'aria-pressed': String(chosen.some(c => c.id === p.id)), onclick: () => togglePlaylist(p),
           }, p.cover ? h('img', { src: p.cover, alt: '', loading: 'lazy' }) : h('i'), h('span', {}, p.name), p.count != null && h('small', {}, `${p.count} Songs`)))))
             : h('p', { class: 'muted' }, 'Keine Playlist mit diesem Namen.'))),
-    h('div', { class: 'foot' }, btn(!chosen.length ? 'Wähl eine Playlist' : chosen.length > 1 ? 'Mit beiden Playlists starten' : 'Spiel starten', startGame, 'btn wide', { disabled: !chosen.length })));
+    h('div', { class: 'foot' }, btn(source === 'search' ? 'Spiel starten' : !chosen.length ? 'Wähl eine Playlist' : chosen.length > 1 ? 'Mit beiden Playlists starten' : 'Spiel starten', startGame, 'btn wide', { disabled: source !== 'search' && !chosen.length })));
+}
+
+const range = () => ({ ...years, to: years.to ?? thisYear });
+
+function yearSection() {
+  const now = range();
+  const set = change => {
+    const y = { ...now, ...change };
+    if (y.from > y.to) { if ('from' in change) y.to = y.from; else y.from = y.to; }
+    years = { ...y, to: y.to >= thisYear ? null : y.to };
+    save('range', years); render();
+  };
+  const list = Array.from({ length: thisYear - g.OLDEST + 1 }, (_, i) => g.OLDEST + i);
+  const pick = (key, label) => h('label', {}, label, h('select', { class: 'field', 'data-key': key, onchange: e => set({ [key]: Number(e.target.value) }) },
+    list.map(y => h('option', { value: String(y), selected: y === now[key] }, key === 'from' && y === g.OLDEST && source === 'playlists' ? `${y} und früher` : String(y)))));
+  return h('section', {}, h('h2', {}, 'Welche Jahre?'),
+    h('div', { class: 'years' }, pick('from', 'Von'), pick('to', 'Bis')),
+    g.spans2000(now) && h('label', { class: 'check' }, h('input', { type: 'checkbox', 'data-key': 'half', checked: now.half, onchange: e => set({ half: e.target.checked }) }),
+      h('span', {}, 'Halb und halb: gleich viele Songs von vor 2000 und ab 2000')));
 }
 
 function togglePlaylist(p) {
@@ -155,30 +182,38 @@ function togglePlaylist(p) {
 
 function renderLoading() {
   show('loading', top(), h('div', { class: 'hero' },
-    h('h2', {}, `„${loading.name}“ wird geladen`),
+    h('h2', {}, loading.text ?? `„${loading.name}“ wird geladen`),
     h('progress', { max: loading.total || 1, value: loading.done, 'aria-label': 'Songs geladen' }),
-    h('p', { class: 'muted' }, loading.total ? `${loading.done} von ${loading.total} Songs` : 'Einen Moment …')));
+    h('p', { class: 'muted' }, loading.total ? loading.text ? `${loading.done} von ${loading.total} Suchen fertig` : `${loading.done} von ${loading.total} Songs` : 'Einen Moment …')));
 }
 
 async function startGame() {
-  if (loading || !chosen.length) return;
-  const title = chosen.map(c => c.name).join(' + ');
-  loading = { name: chosen[0].name, done: 0, total: 0 };
-  render();
+  const searching = source === 'search';
+  if (loading || (!searching && !chosen.length)) return;
+  const span = range();
+  const title = searching ? `${span.from} bis ${span.to}` : chosen.map(c => c.name).join(' + ');
+  const progress = (done, total) => { Object.assign(loading, { done, total }); render(); };
   let error;
   try {
     const lists = [];
-    for (const c of chosen) {
+    if (searching) {
+      loading = { text: `Songs von ${title} werden gesucht`, done: 0, total: 0 };
+      render();
+      lists.push((await sp.searchYears(g.searchPlan(span), progress)).map(g.toSong));
+    } else for (const c of chosen) {
       loading = { name: c.name, done: 0, total: 0 };
       render();
-      const items = await sp.playlistItems(c.id, (done, total) => { Object.assign(loading, { done, total }); render(); });
-      lists.push(items.map(g.toSong));
+      lists.push((await sp.playlistItems(c.id, progress)).map(g.toSong));
     }
-    const pool = g.combine(lists, fixes);
+    let pool = g.inYears(g.combine(lists, fixes), fixes, span);
     if (lists.length > 1) {
-      const counts = [0, 1].map(i => pool.filter(s => s.src === i).length);
-      const small = counts[0] < counts[1] ? 0 : 1;
-      if (!counts[small]) throw new Error(`„${chosen[small].name}“ hat keine spielbaren Songs, die nicht auch in der anderen Playlist sind.`);
+      const empty = [0, 1].find(i => !pool.some(s => s.src === i));
+      if (empty != null) throw new Error(`„${chosen[empty].name}“ hat in diesen Jahren keine eigenen spielbaren Songs. Songs, die in beiden Playlists stecken, zählen nur einmal.`);
+    }
+    if (span.half && g.spans2000(span)) {
+      const old = pool.filter(s => g.yearOf(s, fixes) < 2000).length;
+      if (!old || old === pool.length) throw new Error(`Halb und halb geht nicht: Deine Auswahl hat keine Songs ${old ? 'ab' : 'von vor'} 2000.`);
+      pool = g.splitAt2000(pool, fixes);
     }
     const list = names.map((n, i) => n.trim() || `Team ${i + 1}`);
     if (mode === 'bingo') {

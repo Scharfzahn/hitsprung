@@ -138,3 +138,8 @@ dialog code { overflow-wrap: anywhere; font-size: 15px; }
 #toast { position: fixed; left: 50%; bottom: 150px; transform: translateX(-50%); width: min(460px, calc(100% - 32px)); z-index: 5; pointer-events: none; }
 #toast:not(:empty) { padding: 14px 16px; border-radius: 10px; background: var(--ink); color: var(--chalk); }
 section > .lead { margin: -4px 0 12px; }
+.years { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.years label { display: grid; gap: 6px; font-weight: 600; }
+.years .field { font-weight: 400; }
+.check { display: flex; gap: 12px; align-items: center; min-height: 48px; margin-top: 12px; }
+.check input { width: 26px; height: 26px; flex: none; accent-color: var(--tape); }

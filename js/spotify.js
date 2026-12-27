@@ -150,6 +150,23 @@ export async function myPlaylists() {
 
 export const playlistItems = (id, onProgress) => pages(`/playlists/${encodeURIComponent(id)}/items`, onProgress);
 
+// Sucht Songs nach Jahren. Bremst Spotify mittendrin, reicht das, was schon da ist.
+export async function searchYears(plan, onProgress) {
+  const found = [];
+  for (const [i, { from, to, offset }] of plan.entries()) {
+    const q = new URLSearchParams({ q: `year:${from === to ? from : `${from}-${to}`}`, type: 'track', limit: 10, offset });
+    try {
+      found.push(...((await api('/search?' + q))?.tracks?.items ?? []));
+    } catch (e) {
+      if (e.kind === 'auth' || found.length < 100) throw e;
+      break;
+    }
+    onProgress?.(i + 1, plan.length);
+  }
+  return found.filter(t => t && !/karaoke|tribute|made famous|originally performed/i.test(`${t.name} ${t.album?.name} ${t.artists?.map(a => a.name)}`))
+    .map(item => ({ item }));
+}
+
 /* ---------- Wiedergabe ---------- */
 // mode: auto = Browser, sonst Spotify-App | browser | remote
 

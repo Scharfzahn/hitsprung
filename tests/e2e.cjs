@@ -13,10 +13,10 @@ addListener(e,f){this.l[e]=f} connect(){setTimeout(()=>${broken ? "this.l.initia
 disconnect(){} activateElement(){window.__act=1;return Promise.resolve()} async getCurrentState(){this.pos+=250;return{paused:this.paused,position:this.pos}}
 async pause(){this.paused=true;this.l.player_state_changed({paused:true})} async resume(){this.paused=false;this.l.player_state_changed({paused:false})}}};onSpotifyWebPlaybackSDKReady()`;
 
-async function run(browser, base, broken, bingo) {
+async function run(browser, base, broken, bingo, find) {
   const ctx = await browser.newContext({ ...devices['Pixel 7'] });
   ctx.setDefaultTimeout(6000);
-  const page = await ctx.newPage(), errors = [], plays = [], offsets = [];
+  const page = await ctx.newPage(), errors = [], plays = [], offsets = [], searches = [];
   let mbBusy = true, challenge, remoteOn = false, limited = false;
   page.on('pageerror', e => { errors.push(e.message); console.error('Seitenfehler:', e.message); });
   const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
@@ -43,6 +43,11 @@ async function run(browser, base, broken, bingo) {
       const o = +u.searchParams.get('offset'); offsets.push(o); return json({ total: 120, items: tracks.slice(o, o + 50) });
     }
     if (p === '/playlists/c/items') return json({ total: 40, items: Array.from({ length: 40 }, (_, i) => ({ item: { ...tracks[i].item, uri: 'spotify:track:c' + i, name: 'Roadsong ' + i } })) });
+    if (p === '/search') {
+      const [, a, b = a] = u.searchParams.get('q').match(/^year:(\d{4})(?:-(\d{4}))?$/); assert.equal(u.searchParams.get('limit'), '10');
+      const o = +u.searchParams.get('offset'); searches.push([+a, +b]);
+      return json({ tracks: { items: Array.from({ length: 10 }, (_, i) => ({ ...tracks[i].item, uri: `spotify:track:s${a}-${o + i}`, name: `Hit ${a} Nr ${o + i}`, album: { name: i ? 'Album' : 'Karaoke Hits', release_date: i % 2 ? a : b, images: [] } })) } });
+    }
     if (p === '/me/player/devices') return json({ devices: remoteOn ? [{ id: 'box', name: 'Küche', is_active: false }, { id: 'tv', name: 'Fernseher', is_active: false }] : [] });
     if (p === '/me/player/play' && q.postData()) { plays.push({ d: u.searchParams.get('device_id'), ...q.postDataJSON() }); page.evaluate(() => { if (window.__p) window.__p.paused = false; }); }
     return r.fulfill({ status: 204, headers: cors });
@@ -58,7 +63,7 @@ async function run(browser, base, broken, bingo) {
   const click = n => page.getByRole('button', { name: n, exact: true }).click();
   const shot = async n => {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Seite läuft seitlich über: ' + n);
-    if (out && !broken) await page.screenshot({ path: `${out}/${bingo ? 'b' : ''}${n}.png`, scale: 'css', fullPage: true });
+    if (out && !broken) await page.screenshot({ path: `${out}/${find ? 's' : bingo ? 'b' : ''}${n}.png`, scale: 'css', fullPage: true });
   };
 
   await page.goto(base); await page.waitForTimeout(1100); await shot('1-start');
@@ -66,6 +71,15 @@ async function run(browser, base, broken, bingo) {
   await page.getByText('Partymix').waitFor();
   assert.equal(page.url(), base); assert.equal(await page.getByText('Fremde Liste').count(), 0);
   if (bingo) await page.getByRole('button', { name: /^Bingo/ }).click();
+  if (find) {
+    await page.getByRole('button', { name: /^Spotify-Suche/ }).click(); assert.equal(await page.getByText('Partymix').count(), 0);
+    await page.locator('[data-key=from]').selectOption('1980'); await page.getByLabel(/^Halb und halb/).check(); await shot('2-setup');
+    await click('Spiel starten'); await click('Song abspielen'); await page.getByRole('button', { name: 'Pause', exact: true }).waitFor();
+    assert.equal(searches.length, 30); assert.ok(searches.every(([a, b]) => a >= 1980 && b <= new Date().getFullYear()));
+    const d = await page.evaluate(() => JSON.parse(localStorage['hitsprung.deck'])).then(x => x.slice(0, 100));
+    assert.equal(d.filter(x => x.year < 2000).length, 50); assert.ok(d.every(x => x.album !== 'Karaoke Hits'));
+    assert.deepEqual(errors, []); return ctx.close();
+  }
   await page.getByText('Partymix').click(); if (bingo) await page.getByText('Roadtrip Süden').click(); await shot('2-setup');
   await click(bingo ? 'Mit beiden Playlists starten' : 'Spiel starten'); await click('Song abspielen');
   if (broken) {
@@ -114,7 +128,7 @@ async function run(browser, base, broken, bingo) {
 server.listen(0, async () => {
   const base = `http://localhost:${server.address().port}/`, browser = await chromium.launch();
   let code = 0;
-  try { await Promise.all([run(browser, base, false).then(() => console.log('Browser-Wiedergabe: ok')), run(browser, base, false, true).then(() => console.log('Bingo: ok')), run(browser, base, true).then(() => console.log('Spotify-App als Ersatz: ok'))]); }
+  try { await Promise.all([run(browser, base, false).then(() => console.log('Browser-Wiedergabe: ok')), run(browser, base, false, false, true).then(() => console.log('Suche nach Jahren: ok')), run(browser, base, false, true).then(() => console.log('Bingo: ok')), run(browser, base, true).then(() => console.log('Spotify-App als Ersatz: ok'))]); }
   catch (e) { console.error(e); code = 1; }
   await browser.close(); server.close(); process.exit(code);
 });

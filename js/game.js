@@ -75,13 +75,40 @@ export function combine(lists, fixes) {
   return out;
 }
 
-// Mischt halb und halb: Von je zwei Songs kommt einer aus jeder Playlist, die Reihenfolge ist zufällig.
-// Ist eine Playlist leer, geht es mit der anderen weiter.
+// Mischt die Gruppen (src) gleichmäßig: Reihum kommt ein Song aus jeder, die Reihenfolge ist zufällig.
+// Ist eine Gruppe leer, geht es mit den anderen weiter.
 export function deal(songs, rnd = Math.random) {
-  const a = shuffle(songs.filter(s => !s.src), rnd), b = shuffle(songs.filter(s => s.src), rnd);
-  const n = Math.min(a.length, b.length), out = [];
-  for (let i = 0; i < n; i++) out.push(...shuffle([a[i], b[i]], rnd));
-  return [...out, ...a.slice(n), ...b.slice(n)];
+  const groups = [...new Set(songs.map(s => s.src ?? 0))].map(id => shuffle(songs.filter(s => (s.src ?? 0) === id), rnd));
+  const out = [];
+  for (let i = 0; groups.some(l => i < l.length); i++) out.push(...shuffle(groups.filter(l => i < l.length).map(l => l[i]), rnd));
+  return out;
+}
+
+export const OLDEST = 1950; // als Anfang gewählt heißt das: auch alles davor
+
+export function inYears(songs, fixes, { from, to }) {
+  return songs.filter(s => { const y = yearOf(s, fixes); return (from <= OLDEST || y >= from) && y <= to; });
+}
+
+// Teilt jede Gruppe noch einmal in „vor 2000“ und „ab 2000“, damit deal() beide gleich oft bringt.
+export const splitAt2000 = (songs, fixes) => songs.map(s => ({ ...s, src: (s.src ?? 0) + (yearOf(s, fixes) < 2000 ? 0 : 2) }));
+export const spans2000 = ({ from, to }) => from < 2000 && to >= 2000;
+
+// Spotify liefert je Suche nur 10 Songs. Der Plan verteilt die Anfragen gleichmäßig über die Jahre.
+export function searchPlan({ from, to, half }, requests = 30, rnd = Math.random) {
+  const spans = half && spans2000({ from, to }) ? [[from, 1999], [2000, to]] : [[from, to]];
+  const plan = spans.flatMap(([a, b]) => {
+    const n = requests / spans.length, years = b - a + 1, parts = Math.min(n, years);
+    const pages = shuffle(Array.from({ length: Math.max(8, Math.ceil(n / parts)) }, (_, i) => i), rnd);
+    return Array.from({ length: n }, (_, i) => {
+      const k = i % parts;
+      return {
+        from: a + Math.floor(k * years / parts), to: a + Math.floor((k + 1) * years / parts) - 1,
+        offset: 10 * pages[(Math.floor(i / parts) + k) % pages.length],
+      };
+    });
+  });
+  return shuffle(plan, rnd);
 }
 
 export const sorted = (cards, fixes) => [...cards].sort((a, b) => yearOf(a, fixes) - yearOf(b, fixes));

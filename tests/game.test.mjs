@@ -99,3 +99,23 @@ test('Zwei Playlists: halb und halb, ohne Doppelte, auch in der nächsten Runde'
   const again = g.redeal({ pos: 20 }, deck);
   for (let i = 0; i < 20; i += 2) assert.equal(again[i].src + again[i + 1].src, 1);
 });
+
+test('Jahre: Bereich, Suchplan und halb und halb', () => {
+  const songs = Array.from({ length: 87 }, (_, i) => song(i, 1940 + i));
+  assert.equal(g.inYears(songs, {}, { from: 1980, to: 1999 }).length, 20);
+  assert.equal(g.inYears(songs, {}, { from: 1950, to: 2026 }).length, 87);
+  assert.equal(g.inYears(songs, { s0: 1985 }, { from: 1980, to: 1999 }).length, 21);
+  const plan = g.searchPlan({ from: 1980, to: 2026, half: true });
+  assert.equal(plan.length, 30);
+  assert.equal(plan.filter(p => p.to < 2000).length, 15);
+  assert.equal(plan.filter(p => p.from >= 2000).length, 15);
+  for (const r of [{ from: 1980, to: 2026 }, { from: 1950, to: 2026, half: true }, { from: 2010, to: 2019 }, { from: 1999, to: 2000, half: true }, { from: 1990, to: 1990 }]) {
+    const p = g.searchPlan(r), covered = new Set(p.flatMap(x => Array.from({ length: x.to - x.from + 1 }, (_, i) => x.from + i)));
+    assert.equal(p.length, 30);
+    assert.equal(covered.size, r.to - r.from + 1);
+    assert.ok(covered.has(r.from) && covered.has(r.to));
+    assert.equal(new Set(p.map(x => JSON.stringify(x))).size, 30); // keine Anfrage doppelt
+  }
+  const deck = g.deal(g.splitAt2000(songs, {}));
+  for (let i = 0; i < 50; i += 2) assert.equal((deck[i].year < 2000) + (deck[i + 1].year < 2000), 1);
+});
