@@ -25,6 +25,15 @@ let years = load('range', { from: g.OLDEST, to: null, half: false }); // to: nul
 let names = load('names', ['Team 1', 'Team 2']);
 if (!game || game.v !== 1 || !deck.length) game = null;
 
+// Schlüssel aller Songs, die auf diesem Gerät liefen oder aufgedeckt wurden.
+// Beim ersten Mal zählen die bisherigen Songs der laufenden Partie mit.
+const played = new Set(load('played', game ? deck.slice(game.players.length, game.pos).map(s => s.key) : []));
+function markPlayed(song) {
+  if (played.has(song.key)) return;
+  played.add(song.key);
+  save('played', [...played]);
+}
+
 let playlists = null, listError = '', chosen = [], search = '', loading = null;
 let started = false; // Song seit dem Laden der Seite gestartet?
 let busy = false, screen = 'start';
@@ -204,7 +213,7 @@ async function startGame() {
   const span = range();
   const title = searching ? `${span.from} bis ${span.to}` : chosen.map(c => c.name).join(' + ');
   const progress = (done, total) => { Object.assign(loading, { done, total }); render(); };
-  let error;
+  let error, ready;
   try {
     const lists = [];
     if (searching) {
@@ -227,25 +236,42 @@ async function startGame() {
       pool = g.splitAt2000(pool, fixes);
     }
     const list = names.map((n, i) => n.trim() || `Team ${i + 1}`);
-    if (mode === 'bingo') {
-      if (!pool.length) throw new Error('Deine Auswahl hat keine spielbaren Songs.');
-      deck = g.deal(pool).slice(0, MAX_DECK);
-      game = g.newBingo(deck, title);
-      started = false;
-      save('deck', deck); saveGame();
-    } else if (pool.length < list.length * 2) {
-      error = new Error(`Deine Auswahl hat nur ${pool.length} spielbare Songs. Für ${list.length} Spieler brauchst du mindestens ${list.length * 2}.`);
-    } else {
-      deck = g.deal(pool).slice(0, MAX_DECK);
-      game = g.newGame(list, deck, title);
-      started = false;
-      save('deck', deck); saveGame();
-      if (pool.length < list.length * 10) toast(`Deine Auswahl hat ${pool.length} verschiedene Songs. Vielleicht erreicht niemand zehn Karten, dann gewinnen die meisten.`);
-    }
+    ready = { songs: pool, setup: { mode, names: list, title, first: 0 } };
   } catch (e) { error = e; }
   loading = null;
-  render();
-  if (error) fail(error);
+  if (error) { render(); fail(error); } else begin(ready.songs, ready.setup);
+}
+
+// Startet eine Partie nur mit Songs, die auf diesem Gerät noch nicht gespielt wurden.
+function begin(songs, setup) {
+  const bingo = setup.mode === 'bingo';
+  const need = bingo ? 1 : setup.names.length * 2;
+  if (songs.length < need) {
+    render();
+    return fail(new Error(bingo ? 'Deine Auswahl hat keine spielbaren Songs.'
+      : `Deine Auswahl hat nur ${songs.length} spielbare Songs. Für ${setup.names.length} Spieler brauchst du mindestens ${need}.`));
+  }
+  const next = g.freshDeck(songs, played, MAX_DECK);
+  if (next.size < need) {
+    render();
+    return openDialog('Fast alles schon gespielt',
+      h('p', {}, `Von diesen ${songs.length} Songs ${next.size === 1 ? 'ist nur noch einer' : `sind nur noch ${next.size}`} neu. Das reicht nicht für eine Partie.`),
+      btn('Gespielte wieder zulassen', () => {
+        closeDialog();
+        for (const s of songs) played.delete(s.key);
+        save('played', [...played]);
+        begin(songs, setup);
+      }),
+      btn('Andere Songs wählen', () => { closeDialog(); if (game) endGame(); }, 'btn wide second'));
+  }
+  deck = next.deck;
+  game = bingo ? g.newBingo(deck, setup.title) : g.newGame(setup.names, deck, setup.title, setup.first);
+  game.size = next.size;
+  started = false;
+  save('deck', deck); saveGame(); render();
+  const groups = list => new Set(list.map(s => s.src ?? 0)).size;
+  if (groups(deck.slice(0, next.size)) < groups(songs)) toast('Aus einem Teil deiner Auswahl sind alle Songs schon gespielt. Halb und halb klappt deshalb nicht mehr.');
+  else if (!bingo && next.size < setup.names.length * 10) toast(`Es sind noch ${next.size} neue Songs da. Vielleicht erreicht niemand zehn Karten, dann gewinnen die meisten.`);
 }
 
 const bibs = () => h('ul', { class: 'bibs', 'aria-label': 'Kartenstand' }, game.players.map((p, i) =>
@@ -262,7 +288,7 @@ const songControls = () => h('div', { class: 'row' },
 
 function renderBingo() {
   show('guess' + game.pos, top('Beenden', quit),
-    h('div', { class: 'hero' }, h('p', { class: 'muted' }, `Song ${game.pos + 1} von ${deck.length}`),
+    h('div', { class: 'hero' }, h('p', { class: 'muted' }, `Song ${game.pos + 1} von ${game.size ?? deck.length}`),
       h('h1', {}, 'Hört gut zu!'),
       h('p', {}, 'Schreibt eure Antwort auf die Bingo-Karte. Wenn alle fertig sind, deckt ihr auf.')),
     h('div', { class: 'foot' }, songControls(),
@@ -294,6 +320,7 @@ function renderGuess() {
 
 function reveal() {
   game.phase = 'reveal';
+  markPlayed(deck[game.pos]);
   saveGame(); render();
 }
 
@@ -396,11 +423,10 @@ function skip() {
 }
 
 function restart() {
-  deck = g.redeal(game, deck);
-  game = game.mode === 'bingo' ? g.newBingo(deck, game.playlist)
-    : g.newGame(game.players.map(p => p.name), deck, game.playlist, (game.first + 1) % game.players.length);
-  started = false;
-  save('deck', deck); saveGame(); render();
+  begin(deck, {
+    mode: game.mode, title: game.playlist, names: game.players.map(p => p.name),
+    first: game.mode === 'bingo' ? 0 : (game.first + 1) % game.players.length,
+  });
 }
 
 function renderEnd() {
@@ -415,7 +441,7 @@ function renderEnd() {
     h('div', { class: 'hero' },
       h('h1', { style: 'font-size:clamp(48px,15vw,84px)' }, best.length === 1 ? `${best[0].name} gewinnt!` : 'Unentschieden!'),
       heroArt(),
-      !won && h('p', {}, 'Alle Songs sind gespielt. Es zählen die meisten Karten.'),
+      !won && h('p', {}, 'Alle neuen Songs sind gespielt. Es zählen die meisten Karten.'),
       h('ol', { class: 'rank' }, rank.map(p => h('li', { class: best.includes(p) && 'first' }, h('span', {}, p.name), h('b', {}, `${p.cards.length} Karten`))))),
     buttons);
 }
@@ -447,8 +473,10 @@ async function sound(action) {
 }
 
 const startSong = () => sound(async () => {
-  const switched = await sp.play(deck[game.pos], game.startMs);
+  const song = deck[game.pos];
+  const switched = await sp.play(song, game.startMs);
   started = true;
+  markPlayed(song);
   if (switched) toast('Im Browser klappt die Wiedergabe nicht. Der Song läuft jetzt über die Spotify-App.');
 });
 const togglePlay = () => !started ? startSong() : sound(() => sp.isPlaying() ? sp.pause() : sp.resume());
@@ -512,6 +540,9 @@ function settings() {
       if (was && !sp.isLoggedIn()) { signedOut(); toast('Client-ID gespeichert. Melde dich jetzt neu an.'); }
       render();
     }),
+    h('p', { class: 'hint' }, played.size ? `${played.size} ${played.size === 1 ? 'Song wurde' : 'Songs wurden'} auf diesem Gerät schon gespielt und ${played.size === 1 ? 'kommt' : 'kommen'} in neuen Partien nicht mehr dran.` : 'Gespielte Songs merkt sich dieses Gerät. In neuen Partien kommen sie nicht mehr dran.'),
+    played.size > 0 && btn('Alle gespielten Songs wieder zulassen', () =>
+      ask('Wieder zulassen?', 'Alle bisher gespielten Songs können in neuen Partien wieder drankommen.', 'Wieder zulassen', () => { played.clear(); save('played', null); }), 'btn wide second'),
     count > 0 && btn(`${count} ${count === 1 ? 'Jahreskorrektur' : 'Jahreskorrekturen'} löschen`, () =>
       ask('Korrekturen löschen?', 'Danach gelten wieder die Jahre von Spotify.', 'Löschen', () => { fixes = {}; save('years', fixes); if (game) { if (game.phase === 'guess') game.gap = null; saveGame(); } render(); }), 'btn wide second'),
     sp.isLoggedIn() && btn('Von Spotify abmelden', () => { sp.pause().catch(() => {}); sp.logout(); signedOut(); closeDialog(); render(); }, 'btn wide second'),

@@ -159,7 +159,7 @@ export function isCorrect(game, deck, fixes) {
 function nextSong(game, deck) {
   game.pos++;
   game.gap = null;
-  game.phase = game.pos < deck.length ? 'guess' : 'end';
+  game.phase = game.pos < (game.size ?? deck.length) ? 'guess' : 'end';
   if (game.phase === 'guess') game.startMs = middleStart(deck[game.pos].ms);
 }
 
@@ -182,5 +182,9 @@ export function winners(game) {
   return game.players.filter(p => p.cards.length === best);
 }
 
-// Revanche: ungespielte Songs zuerst, bereits gespielte ans Ende.
-export const redeal = (game, deck) => [...deal(deck.slice(game.pos)), ...deal(deck.slice(0, game.pos))];
+// Stapel für eine neue Partie: Schon gespielte Songs liegen hinter „size“ und kommen nicht dran.
+// Sie bleiben im Stapel, damit man sie später wieder zulassen kann.
+export function freshDeck(songs, played, max = Infinity) {
+  const fresh = deal(songs.filter(s => !played.has(s.key))).slice(0, max);
+  return { deck: [...fresh, ...songs.filter(s => played.has(s.key))].slice(0, max), size: fresh.length };
+}

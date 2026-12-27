@@ -52,9 +52,14 @@ test('Partie: kein Song doppelt, Sieg bei 10 Karten', () => {
   assert.deepEqual(g.winners(game).map(p => p.name), ['A']);
   assert.equal(game.players[0].cards.length, 10);
   assert.equal(game.players[1].cards.length, 1);
-  const again = g.redeal(game, deck);
+  const heard = new Set(deck.slice(2, game.pos).map(s => s.key));
+  const { deck: again, size } = g.freshDeck(deck, heard);
   assert.equal(new Set(again.map(s => s.key)).size, 60);
-  assert.ok(!again.slice(0, 60 - game.pos).some(s => deck.indexOf(s) < game.pos));
+  assert.equal(size, 60 - heard.size);
+  assert.ok(!again.slice(0, size).some(s => heard.has(s.key)));
+  const next = Object.assign(g.newBingo(again, 'P'), { size });
+  for (let i = 0; i < size; i++) { assert.equal(next.phase, 'guess'); g.skipSong(next, again); }
+  assert.equal(next.phase, 'end'); // gespielte Songs kommen nicht dran
 });
 
 test('Korrektur ändert das Ergebnis, leerer Stapel beendet das Spiel', () => {
@@ -96,7 +101,7 @@ test('Zwei Playlists: halb und halb, ohne Doppelte, auch in der nächsten Runde'
   const deck = g.deal(pool);
   for (let i = 0; i < 40; i += 2) assert.equal(deck[i].src + deck[i + 1].src, 1);
   assert.equal(g.combine([A], {}).length, 50);
-  const again = g.redeal({ pos: 20 }, deck);
+  const again = g.freshDeck(deck, new Set(deck.slice(0, 20).map(s => s.key))).deck;
   for (let i = 0; i < 20; i += 2) assert.equal(again[i].src + again[i + 1].src, 1);
 });
 

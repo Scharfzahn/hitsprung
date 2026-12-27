@@ -124,7 +124,18 @@ async function run(browser, base, broken, bingo, find) {
     await page.getByRole('button', { name: /^(Weiter|Zum Ergebnis)$/ }).click(); s = await st();
   }
   await page.getByText('Team 1 gewinnt!').waitFor(); await page.waitForTimeout(1100); await shot('7-ende');
-  await click('Noch eine Runde'); await click('Einstellungen'); await shot('8-einstellungen');
+  const played = () => page.evaluate(() => JSON.parse(localStorage['hitsprung.played'] || '[]'));
+  const heard = await played(); assert.equal(heard.length, s.g.pos - 2); // nur gespielte, nicht alle 120 geladenen
+  await click('Noch eine Runde'); s = await st();
+  assert.equal(s.g.size, 120 - heard.length); assert.ok(!s.d.slice(0, s.g.size).some(x => heard.includes(x.key)));
+  // Neue Partie aus derselben Playlist, fast alles gespielt
+  await page.evaluate(() => { const d = JSON.parse(localStorage['hitsprung.deck']); localStorage['hitsprung.played'] = JSON.stringify([...d.slice(3).map(x => x.key), 'anderer|song']); });
+  await page.reload(); await click('Beenden'); await click('Spiel beenden');
+  await page.getByText('Partymix', { exact: true }).click(); await click('Spiel starten');
+  await page.getByText('sind nur noch 3 neu').waitFor(); await shot('9-gespielt');
+  await click('Gespielte wieder zulassen'); await click('Song abspielen'); await page.getByRole('button', { name: 'Pause', exact: true }).waitFor();
+  s = await st(); assert.equal(s.g.size, 120); assert.deepEqual(await played(), ['anderer|song', s.d[s.g.pos].key]);
+  await click('Einstellungen'); await shot('8-einstellungen');
   assert.deepEqual(errors, []); await ctx.close();
 }
 server.listen(0, async () => {
