@@ -13,7 +13,7 @@ addListener(e,f){this.l[e]=f} connect(){setTimeout(()=>${broken ? "this.l.initia
 disconnect(){} activateElement(){window.__act=1;return Promise.resolve()} async getCurrentState(){this.pos+=250;return{paused:this.paused,position:this.pos}}
 async pause(){this.paused=true;this.l.player_state_changed({paused:true})} async resume(){this.paused=false;this.l.player_state_changed({paused:false})}}};onSpotifyWebPlaybackSDKReady()`;
 
-async function run(browser, base, broken, bingo, find) {
+async function run(browser, base, broken, bingo, find, quiz) {
   const ctx = await browser.newContext({ ...devices['Pixel 7'] });
   ctx.setDefaultTimeout(6000);
   const page = await ctx.newPage(), errors = [], plays = [], offsets = [], searches = [];
@@ -64,7 +64,7 @@ async function run(browser, base, broken, bingo, find) {
   const click = n => page.getByRole('button', { name: n, exact: true }).click();
   const shot = async n => {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Seite läuft seitlich über: ' + n);
-    if (out && !broken) await page.screenshot({ path: `${out}/${find ? 's' : bingo ? 'b' : ''}${n}.png`, scale: 'css', fullPage: true });
+    if (out && !broken) await page.screenshot({ path: `${out}/${quiz ? 'q-' + quiz + '-' : find ? 's' : bingo ? 'b' : ''}${n}.png`, scale: 'css', fullPage: true });
   };
 
   await page.goto(base); await page.waitForTimeout(1100); await shot('1-start');
@@ -72,6 +72,8 @@ async function run(browser, base, broken, bingo, find) {
   await page.getByText('Partymix').waitFor();
   assert.equal(page.url(), base); assert.equal(await page.getByText('Fremde Liste').count(), 0);
   if (bingo) await page.getByRole('button', { name: /^Bingo/ }).click();
+  if (bingo) await page.getByRole('button', { name: /^Eigene Karten/ }).click();
+  if (quiz) { await page.getByRole('button', { name: /^Bingo/ }).first().click(); await page.getByRole('button', { name: quiz === 'fields' ? /^Bingofelder/ : /^Farben sammeln/ }).click(); await click('Spieler oder Team hinzufügen'); }
   if (find) {
     await page.getByRole('button', { name: /^Spotify-Suche/ }).click(); assert.equal(await page.getByText('Partymix').count(), 0);
     await page.locator('[data-key=from]').selectOption('1980'); await page.getByLabel(/^Halb und halb/).check();
@@ -87,6 +89,29 @@ async function run(browser, base, broken, bingo, find) {
   await page.locator('.list .pick[aria-pressed=true]').click();
   await page.getByText('Partymix', { exact: true }).click(); if (bingo) await page.getByText('Roadtrip Süden', { exact: true }).click(); await shot('2-setup');
   await click(bingo ? 'Mit beiden Playlists starten' : 'Spiel starten'); await click('Song abspielen');
+  if (quiz) {
+    const state = () => page.evaluate(() => JSON.parse(localStorage['hitsprung.game']));
+    await page.getByRole('button', { name: 'Pause', exact: true }).waitFor();
+    for (let i = 0; ; i++) {
+      assert.ok(i < 60, 'kein Ende');
+      if (i) {
+        if (i === 1) { await page.locator('.spinning').waitFor({ state: 'attached' }); await shot('3a-losen'); }
+        await page.locator('.asked:not(.spinning)').waitFor(); if (i === 3) await shot('3b-stand'); await click('Song abspielen'); await page.getByRole('button', { name: 'Pause', exact: true }).waitFor();
+      } else { await page.waitForTimeout(500); await shot('3-raten'); }
+      await click('Aufdecken'); assert.equal(await page.locator('.song .hit').count(), 1);
+      await page.getByRole('button', { name: /^(✓ ?)?Team 1/ }).click(); if (i % 2) await page.getByRole('button', { name: /^(✓ ?)?Team 3/ }).click();
+      if (i === 1) { await page.waitForTimeout(1300); await page.reload(); await shot('4-aufgedeckt'); }
+      await click('Weiter');
+      while ((await state()).phase === 'pick') {
+        const b = await state(); await page.locator('.cell.can').first().click(); if (i === 3) await shot('5-feld' + b.queue[0]);
+        await click('Ankreuzen');
+      }
+      if ((await state()).phase === 'end') break;
+    }
+    await page.getByText(/gewinnt!|Unentschieden!/).waitFor(); await page.waitForTimeout(1200); await shot('7-ende');
+    await click('Noch eine Runde'); const s = await state(); assert.equal(s.play, quiz); assert.equal(s.players.length, 3);
+    assert.deepEqual(errors, []); return ctx.close();
+  }
   if (broken) {
     await page.getByText('Gerade ist kein Gerät erreichbar').waitFor(); remoteOn = true;
     await click('Neu suchen'); await click('Küche'); await click('Pause'); await click('Weiterhören');
@@ -146,7 +171,7 @@ async function run(browser, base, broken, bingo, find) {
 server.listen(0, async () => {
   const base = `http://localhost:${server.address().port}/`, browser = await chromium.launch();
   let code = 0;
-  try { await Promise.all([run(browser, base, false).then(() => console.log('Browser-Wiedergabe: ok')), run(browser, base, false, false, true).then(() => console.log('Suche nach Jahren: ok')), run(browser, base, false, true).then(() => console.log('Bingo: ok')), run(browser, base, true).then(() => console.log('Spotify-App als Ersatz: ok'))]); }
+  try { await Promise.all([run(browser, base, false).then(() => console.log('Browser-Wiedergabe: ok')), run(browser, base, false, false, true).then(() => console.log('Suche nach Jahren: ok')), run(browser, base, false, true).then(() => console.log('Bingo: ok')), ...['fields', 'colors'].map(q => run(browser, base, false, false, false, q).then(() => console.log('Bingo ohne Karten, ' + q + ': ok'))), run(browser, base, true).then(() => console.log('Spotify-App als Ersatz: ok'))]); }
   catch (e) { console.error(e); code = 1; }
   await browser.close(); server.close(); process.exit(code);
 });

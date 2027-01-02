@@ -82,6 +82,42 @@ test('Bingo: Angaben zum Jahr und jeder Song nur einmal', () => {
   g.skipSong(game, deck); assert.equal(game.phase, 'end');
 });
 
+test('Bingofelder: faire Felder, Ankreuzen und Gewinnen', () => {
+  for (let n = 0; n < 200; n++) {
+    const b = g.newBoard();
+    for (let c = 0; c < 5; c++) {
+      assert.equal(b.filter(x => x === c).length, 5);
+      for (const l of g.LINES) assert.ok(l.filter(i => b[i] === c).length <= 3);
+    }
+  }
+  assert.equal(g.LINES.length, 12);
+  const deck = Array.from({ length: 200 }, (_, i) => song(i, 1980)), game = g.newQuiz(['A', 'B', 'C'], deck, 'P', 'fields');
+  const seen = [];
+  while (game.phase !== 'end') {
+    seen.push(game.cat);
+    game.phase = 'reveal'; game.hits = [1, 0]; // C liegt immer daneben
+    g.award(game, deck);
+    while (game.phase === 'pick') {
+      const p = game.players[game.queue[0]], n = p.marks.length;
+      game.cell = p.board.findIndex(c => c !== game.cat); g.markCell(game, deck); assert.equal(p.marks.length, n); // falsche Farbe
+      game.cell = g.openCells(p, game.cat)[0]; g.markCell(game, deck); assert.equal(p.marks.length, n + 1);
+    }
+  }
+  for (let c = 0; seen.length >= 10 && c < 5; c++) assert.equal(seen.slice(0, 10).filter(x => x === c).length, 2);
+  assert.ok(g.winners(game).every(g.hasWon)); assert.equal(game.players[2].marks.length, 0);
+});
+
+test('Farben sammeln: Sterne ersetzen fehlende Farben, Überspringen behält die Kategorie', () => {
+  const deck = Array.from({ length: 30 }, (_, i) => song(i, 1980)), game = g.newQuiz(['A', 'B'], deck, 'P', 'colors');
+  const cat = game.cat; g.skipSong(game, deck); assert.equal(game.cat, cat);
+  const win = c => { game.cat = c; game.hits = [0]; g.award(game, deck); };
+  [0, 1, 2, 3].forEach(win); win(0); assert.equal(game.phase, 'guess'); assert.equal(game.players[0].stars, 1);
+  win(0); assert.equal(game.phase, 'end'); assert.deepEqual(g.winners(game).map(p => p.name), ['A']);
+  const short = g.newQuiz(['A', 'B'], deck.slice(0, 5), 'P', 'colors');
+  for (let i = 0; i < 5; i++) g.award(short, deck.slice(0, 5));
+  assert.equal(short.phase, 'end'); assert.equal(g.winners(short).length, 2);
+});
+
 test('Solo oder Band: nur eindeutige, passende Treffer zählen', () => {
   const hit = (name, type, score = 100) => ({ name, type, score });
   assert.equal(a.kindFromSearch([hit('Avicii', 'Person')], 'Avicii'), 'solo');

@@ -264,3 +264,41 @@ body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-even
 .chip { min-height: 46px; padding: 6px 16px; border: 3px solid transparent; border-radius: 10px; background: var(--c); box-shadow: 0 4px 0 var(--edge); font-weight: 600; transition: transform .1s; }
 .chip[aria-pressed=true] { background: var(--chalk); color: var(--ink); border-color: var(--tape); }
 @media (prefers-reduced-motion: no-preference) { .chip:active { transform: scale(.94); } }
+
+/* Bingo ohne eigene Karten */
+.explain { margin-top: 12px; }
+.modes .pick:nth-child(3) { grid-column: 1 / -1; }
+.cats, .boards, .colors { list-style: none; padding: 0; }
+.cats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin: 10px 0 20px; }
+.cats li { padding: 12px 0; border-radius: 8px; background: var(--c); box-shadow: inset 0 0 0 2px rgb(255 255 255 / .45); text-align: center; font: 800 22px/1 var(--num); }
+.cats .on { background: var(--chalk); color: var(--ink); box-shadow: 0 0 0 4px var(--tape); }
+.asked { min-height: 116px; }
+.asked.spinning > * { visibility: hidden; }
+.quiet { margin-bottom: 20px; }
+.boards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 24px; }
+.boards li, .colors li { min-width: 0; padding: 10px; border-radius: 10px; background: var(--track-deep); }
+.boards strong, .boards small, .colors strong, .colors small { display: block; overflow-wrap: anywhere; line-height: 1.25; }
+.boards strong, .colors strong { font-weight: 600; }
+.boards li { display: flex; flex-direction: column; justify-content: space-between; gap: 8px; }
+.mini { display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px; }
+.mini i { aspect-ratio: 1; border-radius: 3px; background: var(--c); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .4); }
+.colors { display: grid; gap: 8px; margin-bottom: 24px; }
+.colors li { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.colors li > div:first-child { min-width: 0; }
+.dots { display: flex; gap: 5px; flex: none; }
+.dots i { width: 38px; height: 38px; display: grid; place-items: center; border: 2px dashed rgb(255 255 255 / .4); border-radius: 50%; font: 600 15px/1 var(--num); color: var(--soft); }
+.dots i.x { border: 2px solid #fff; background: var(--c); color: #fff; }
+/* Kreuz auf angekreuzten Feldern */
+.mini .x, .cell.x { background: linear-gradient(45deg, transparent 44%, var(--ink) 44% 56%, transparent 56%), linear-gradient(-45deg, transparent 44%, var(--ink) 44% 56%, transparent 56%), var(--chalk); }
+.mini .win { background-color: var(--tape); }
+.board { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-bottom: 24px; }
+.cell { aspect-ratio: 1; min-width: 0; padding: 0; border: 0; border-radius: 8px; background: var(--c); color: #fff; box-shadow: inset 0 0 0 2px rgb(255 255 255 / .4); font: 800 clamp(18px, 6vw, 28px)/1 var(--num); }
+.cell:disabled { opacity: .5; }
+.cell.x:disabled { opacity: 1; color: transparent; }
+.cell.can { box-shadow: 0 0 0 4px #fff; }
+.cell[aria-pressed=true] { background: var(--tape); color: var(--ink); }
+.song dl > .hit { margin-inline: -16px; padding-inline: 16px; background: var(--tape); font-weight: 600; }
+.pick .tick { display: grid; place-items: center; font: 800 30px/1 var(--num); color: #fff; box-shadow: inset 0 0 0 2px rgb(255 255 255 / .55); }
+@media (prefers-reduced-motion: no-preference) {
+  .cell[aria-pressed=true] { animation: pop .25s cubic-bezier(.3,1.8,.5,1); }
+}

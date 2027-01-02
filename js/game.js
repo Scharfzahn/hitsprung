@@ -149,6 +149,84 @@ export const newBingo = (deck, playlist) => ({
   v: 1, mode: 'bingo', playlist, players: [], phase: 'guess', gap: null, pos: 0, startMs: middleStart(deck[0].ms),
 });
 
+/* ---------- Bingo ohne gekaufte Karten: Die App lost die Kategorie aus ---------- */
+export const CATEGORIES = [
+  { id: 'who', name: 'Solo oder Band', short: 'S/B', ask: 'Ist das ein Solokünstler oder eine Band?' },
+  { id: 'decade', name: 'Jahrzehnt', short: '10er', ask: 'Aus welchem Jahrzehnt ist der Song?' },
+  { id: 'millennium', name: 'Vor oder nach 2000', short: '2000', ask: 'Kam der Song vor oder nach 2000 raus?' },
+  { id: 'near2', name: 'Jahr ±2', short: '±2', ask: 'In welchem Jahr kam der Song raus? Ihr dürft 2 Jahre danebenliegen.' },
+  { id: 'near4', name: 'Jahr ±4', short: '±4', ask: 'In welchem Jahr kam der Song raus? Ihr dürft 4 Jahre danebenliegen.' },
+];
+export const SIZE = 5;
+export const STARS_PER_COLOR = 2; // so viele Sterne ersetzen beim Farbensammeln eine fehlende Farbe
+
+const five = [0, 1, 2, 3, 4];
+export const LINES = [
+  ...five.map(r => five.map(c => r * SIZE + c)), ...five.map(c => five.map(r => r * SIZE + c)),
+  five.map(i => i * SIZE + i), five.map(i => i * SIZE + SIZE - 1 - i),
+];
+
+// Jede Kategorie fünfmal, aber höchstens dreimal in einer Reihe. So hat niemand ein deutlich leichteres Feld.
+export function newBoard(rnd = Math.random) {
+  for (;;) {
+    const board = shuffle(Array.from({ length: SIZE * SIZE }, (_, i) => i % SIZE), rnd);
+    if (LINES.every(l => five.every(c => l.filter(i => board[i] === c).length <= 3))) return board;
+  }
+}
+
+// Zufällig, aber in zehn Songs kommt jede Kategorie genau zweimal.
+function drawCategory(game, rnd = Math.random) {
+  if (!game.bag.length) game.bag = shuffle([...five, ...five], rnd);
+  game.cat = game.bag.pop();
+}
+
+// play: 'fields' = Bingofelder auf dem Handy, 'colors' = Farben sammeln ohne Felder.
+export function newQuiz(names, deck, playlist, play) {
+  const game = {
+    ...newBingo(deck, playlist), play, bag: [], hits: [], queue: [], cell: null,
+    players: names.map(name => play === 'fields' ? { name, board: newBoard(), marks: [] } : { name, colors: [], stars: 0 }),
+  };
+  drawCategory(game);
+  return game;
+}
+
+export const bingoLine = p => LINES.find(l => l.every(i => p.marks.includes(i))) ?? null;
+export const openCells = (p, cat) => p.board.flatMap((c, i) => c === cat && !p.marks.includes(i) ? [i] : []);
+export const hasWon = p => p.board ? !!bingoLine(p) : p.stars >= (SIZE - p.colors.length) * STARS_PER_COLOR;
+
+function endRound(game, deck) {
+  game.hits = []; game.queue = []; game.cell = null;
+  if (game.players.some(hasWon)) { game.pos++; game.phase = 'end'; return; }
+  nextSong(game, deck);
+  if (game.phase === 'guess') drawCategory(game);
+}
+
+// Nach dem Aufdecken: game.hits sind die Teams mit richtiger Antwort.
+// Alle werten dieselbe Runde zu Ende, deshalb können auch mehrere gleichzeitig gewinnen.
+export function award(game, deck) {
+  const hits = [...game.hits].sort((a, b) => a - b);
+  if (game.play === 'fields') {
+    game.queue = hits.filter(i => openCells(game.players[i], game.cat).length);
+    if (game.queue.length) { game.phase = 'pick'; game.cell = null; return; }
+  } else for (const i of hits) {
+    const p = game.players[i];
+    if (p.colors.includes(game.cat)) p.stars++; else p.colors.push(game.cat);
+  }
+  endRound(game, deck);
+}
+
+export function markCell(game, deck) {
+  const p = game.players[game.queue[0]];
+  if (!openCells(p, game.cat).includes(game.cell)) return;
+  p.marks.push(game.cell);
+  game.queue.shift();
+  game.cell = null;
+  if (!game.queue.length) endRound(game, deck);
+}
+
+// Für die Rangliste: Wer gewonnen hat, steht immer vorn.
+export const points = p => p.cards ? p.cards.length : (hasWon(p) ? 1000 : p.board ? p.marks.length : p.colors.length + p.stars / STARS_PER_COLOR);
+
 export function yearFacts(year) {
   return {
     decade: `${Math.floor(year / 10) * 10}er`,
@@ -186,8 +264,8 @@ export function finishTurn(game, deck, fixes) {
 export const skipSong = nextSong;
 
 export function winners(game) {
-  const best = Math.max(...game.players.map(p => p.cards.length));
-  return game.players.filter(p => p.cards.length === best);
+  const best = Math.max(...game.players.map(points));
+  return game.players.filter(p => points(p) === best);
 }
 
 // Stapel für eine neue Partie: Schon gespielte Songs liegen hinter „size“ und kommen nicht dran.

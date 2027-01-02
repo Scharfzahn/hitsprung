@@ -29,6 +29,20 @@ export function rollYear(el, year, delay, ms) {
   requestAnimationFrame(tick);
 }
 
+// Lässt das Licht über die Kategorien springen, immer langsamer, bis es auf der gezogenen stehen bleibt.
+export function spinTo(tiles, target, done) {
+  const steps = 2 * tiles.length + target;
+  let i = 0;
+  const step = () => {
+    if (!tiles[0].isConnected) return; // inzwischen neu gezeichnet, dort steht schon das Ergebnis
+    tiles.forEach((t, k) => t.classList.toggle('on', k === i % tiles.length));
+    if (i === steps) return done();
+    i++;
+    setTimeout(step, 60 + 200 * (i / steps) ** 3);
+  };
+  step();
+}
+
 let canvas = null;
 export function stopConfetti() { canvas?.remove(); canvas = null; }
 

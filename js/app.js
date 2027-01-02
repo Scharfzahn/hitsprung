@@ -20,6 +20,7 @@ let game = load('game', null);
 let deck = load('deck', []);
 let fixes = load('years', {});
 let mode = load('mode', 'timeline');
+let variant = load('variant', 'fields'); // Bingo: 'fields', 'colors' oder 'cards' (eigene Karten)
 let source = load('source', 'playlists');
 const thisYear = new Date().getFullYear();
 let years = load('range', { from: g.OLDEST, to: null, half: false }); // to: null = bis heute
@@ -39,8 +40,9 @@ function markPlayed(song) {
 let playlists = null, listError = '', chosen = [], search = '', loading = null;
 let started = false; // Song seit dem Laden der Seite gestartet?
 let busy = false, screen = 'start';
-let flip = false, scored = null; // einmalige Animationen für den nächsten Bildschirm
+let flip = false, scored = null, spin = false; // einmalige Animationen für den nächsten Bildschirm
 const saveGame = () => save('game', game);
+const isQuiz = () => !!game?.play; // Bingo, bei dem die App Kategorie und Punkte verwaltet
 
 /* ---------- DOM-Helfer: Texte landen nie als HTML in der Seite ---------- */
 function h(tag, props = {}, ...kids) {
@@ -93,10 +95,11 @@ function ask(title, text, yes, action) {
 
 /* ---------- Bildschirme ---------- */
 function render() {
-  fx.setTheme(fx.colorOf(!game ? 0 : game.mode === 'bingo' ? game.pos : game.phase === 'end' ? game.players.indexOf(g.winners(game)[0]) : game.turn));
+  fx.setTheme(fx.colorOf(!game ? 0 : game.phase === 'pick' ? game.queue[0] : isQuiz() && game.phase !== 'end' ? game.cat : game.mode === 'bingo' && !isQuiz() ? game.pos : game.phase === 'end' ? game.players.indexOf(g.winners(game)[0]) : game.turn));
   if (loading) return renderLoading();
   if (game?.phase === 'guess') return renderGuess();
   if (game?.phase === 'reveal') return renderReveal();
+  if (game?.phase === 'pick') return renderPick();
   if (game?.phase === 'end') return renderEnd();
   if (sp.isLoggedIn()) return renderSetup();
   renderStart();
@@ -143,10 +146,11 @@ function renderSetup() {
   const hits = (playlists ?? []).filter(p => p.name.toLowerCase().includes(search.toLowerCase()));
   show('setup', top(),
     h('section', {}, h('h2', {}, 'Was spielt ihr?'),
-      h('div', { class: 'modes' }, [['timeline', 'Zeitleiste', 'Songs nach Jahr einordnen'], ['bingo', 'Bingo', 'Für eure Hitster-Bingo-Karten']].map(([id, t, sub], i) =>
+      h('div', { class: 'modes' }, [['timeline', 'Zeitleiste', 'Songs nach Jahr einordnen'], ['bingo', 'Bingo', 'Kategorie erraten, auch ohne Karten']].map(([id, t, sub], i) =>
         h('button', { type: 'button', class: 'pick', style: `--c:${fx.colorOf(i + 1)}`, 'data-key': id, 'aria-pressed': String(mode === id), onclick: () => { mode = id; save('mode', mode); render(); } },
           h('span', {}, t, h('small', {}, sub)))))),
-    mode !== 'bingo' && h('section', { class: 'stack' }, h('h2', {}, 'Wer spielt mit?'),
+    mode === 'bingo' && variantSection(),
+    (mode !== 'bingo' || variant !== 'cards') && h('section', { class: 'stack' }, h('h2', {}, 'Wer spielt mit?'),
       names.map((n, i) => h('div', { class: 'player' }, h('b', { style: `--c:${fx.colorOf(i)}` }, String(i + 1)),
         h('input', { class: 'field', value: n, maxlength: 24, onfocus: e => { if (/^Team \d+$/.test(e.target.value)) e.target.select(); }, 'aria-label': `Name von Spieler oder Team ${i + 1}`, autocomplete: 'off', oninput: e => setName(i, e.target.value) }),
         names.length > g.MIN_PLAYERS && btn('Entfernen', () => { names.splice(i, 1); save('names', names); render(); }, 'link', { 'aria-label': `${n || `Team ${i + 1}`} entfernen` }))),
@@ -175,6 +179,19 @@ function renderSetup() {
           }, p.cover ? h('img', { src: p.cover, alt: '', loading: 'lazy' }) : h('i'), h('span', {}, p.name), p.count != null && h('small', {}, `${p.count} Songs`)))))
             : h('p', { class: 'muted' }, 'Keine Playlist mit diesem Namen.'))),
     h('div', { class: 'foot' }, btn(source === 'search' ? 'Spiel starten' : !chosen.length ? 'Wähl eine Playlist' : chosen.length > 1 ? 'Mit beiden Playlists starten' : 'Spiel starten', startGame, 'btn wide', { disabled: source !== 'search' && !chosen.length })));
+}
+
+const VARIANTS = [
+  ['fields', 'Bingofelder', 'Jedes Team hat ein Feld auf dem Handy', 'Zu jedem Song lost die App eine Kategorie aus. Wer richtig liegt, kreuzt ein Feld in dieser Farbe an. Fünf in einer Reihe gewinnen, auch schräg.'],
+  ['colors', 'Farben sammeln', 'Schneller, ganz ohne Felder', `Zu jedem Song lost die App eine Kategorie aus. Wer richtig liegt, bekommt ihre Farbe. Habt ihr die Farbe schon, gibt es einen Stern. ${g.STARS_PER_COLOR} Sterne ersetzen eine fehlende Farbe. Wer zuerst alle fünf hat, gewinnt.`],
+  ['cards', 'Eigene Karten', 'Ihr habt die Hitster-Bingo-Karten da', 'Die App spielt die Songs ab und zeigt die Lösungen. Die Kategorie bestimmt ihr selbst.'],
+];
+function variantSection() {
+  return h('section', {}, h('h2', {}, 'Wie spielt ihr Bingo?'),
+    h('div', { class: 'modes' }, VARIANTS.map(([id, t, sub], i) =>
+      h('button', { type: 'button', class: 'pick', style: `--c:${fx.colorOf(i + 5)}`, 'data-key': 'variant-' + id, 'aria-pressed': String(variant === id), onclick: () => { variant = id; save('variant', variant); render(); } },
+        h('span', {}, t, h('small', {}, sub))))),
+    h('p', { class: 'muted explain' }, VARIANTS.find(([id]) => id === variant)[3]));
 }
 
 const range = () => ({ ...years, to: years.to ?? thisYear });
@@ -264,7 +281,7 @@ async function startGame() {
       pool = g.splitAt2000(pool, fixes);
     }
     const list = names.map((n, i) => n.trim() || `Team ${i + 1}`);
-    ready = { songs: pool, setup: { mode, names: list, title, first: 0 } };
+    ready = { songs: pool, setup: { mode, play: mode === 'bingo' && variant !== 'cards' ? variant : null, names: list, title, first: 0 } };
   } catch (e) { error = e; }
   loading = null;
   if (error) { render(); fail(error); } else {
@@ -276,10 +293,11 @@ async function startGame() {
 // Startet eine Partie nur mit Songs, die auf diesem Gerät noch nicht gespielt wurden.
 function begin(songs, setup) {
   const bingo = setup.mode === 'bingo';
-  const need = bingo ? 1 : setup.names.length * 2;
+  const need = setup.play ? g.SIZE : bingo ? 1 : setup.names.length * 2;
   if (songs.length < need) {
     render();
-    return fail(new Error(bingo ? 'Deine Auswahl hat keine spielbaren Songs.'
+    return fail(new Error(setup.play ? `Deine Auswahl hat nur ${songs.length} spielbare Songs. Für Bingo brauchst du mindestens ${need}.`
+      : bingo ? 'Deine Auswahl hat keine spielbaren Songs.'
       : `Deine Auswahl hat nur ${songs.length} spielbare Songs. Für ${setup.names.length} Spieler brauchst du mindestens ${need}.`));
   }
   const next = g.freshDeck(songs, played, MAX_DECK);
@@ -296,13 +314,14 @@ function begin(songs, setup) {
       btn('Andere Songs wählen', () => { closeDialog(); if (game) endGame(); }, 'btn wide second'));
   }
   deck = next.deck;
-  game = bingo ? g.newBingo(deck, setup.title) : g.newGame(setup.names, deck, setup.title, setup.first);
+  game = setup.play ? g.newQuiz(setup.names, deck, setup.title, setup.play) : bingo ? g.newBingo(deck, setup.title) : g.newGame(setup.names, deck, setup.title, setup.first);
   game.size = next.size;
-  started = false;
+  started = false; spin = isQuiz();
   save('deck', deck); saveGame(); render();
   callTeam();
   const groups = list => new Set(list.map(s => s.src ?? 0)).size;
   if (groups(deck.slice(0, next.size)) < groups(songs)) toast('Aus einem Teil deiner Auswahl sind alle Songs schon gespielt. Halb und halb klappt deshalb nicht mehr.');
+  else if (setup.play && next.size < 25) toast(`Es sind nur noch ${next.size} neue Songs da. Vielleicht schafft es niemand bis zum Ende, dann gewinnt, wer am weitesten ist.`);
   else if (!bingo && next.size < setup.names.length * 10) toast(`Es sind noch ${next.size} neue Songs da. Vielleicht erreicht niemand zehn Karten, dann gewinnen die meisten.`);
 }
 
@@ -328,8 +347,86 @@ function renderBingo() {
       btn('Song überspringen', skip, 'link', { disabled: busy })));
 }
 
+/* ---------- Bingo ohne eigene Karten ---------- */
+const catTiles = () => h('ul', { class: 'cats', 'aria-hidden': 'true' }, g.CATEGORIES.map((c, i) =>
+  h('li', { class: i === game.cat && 'on', style: `--c:${fx.colorOf(i)}` }, c.short)));
+
+// Kleines Feld für die Übersicht
+const miniBoard = p => {
+  const line = g.bingoLine(p) ?? [];
+  return h('div', { class: 'mini', 'aria-hidden': 'true' }, p.board.map((c, i) =>
+    h('i', { class: p.marks.includes(i) && (line.includes(i) ? 'x win' : 'x'), style: `--c:${fx.colorOf(c)}` })));
+};
+const amount = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const scoreText = p => p.cards ? `${p.cards.length} Karten`
+  : p.board ? g.hasWon(p) ? 'Bingo!' : amount(p.marks.length, 'Kreuz', 'Kreuze')
+  : [amount(p.colors.length, 'Farbe', 'Farben'), p.stars && amount(p.stars, 'Stern', 'Sterne')].filter(Boolean).join(', ');
+
+const standing = () => h('ul', { class: game.play === 'fields' ? 'boards' : 'colors', 'aria-label': 'Spielstand' }, game.players.map(p =>
+  h('li', {}, h('div', {}, h('strong', {}, p.name), h('small', {}, scoreText(p))),
+    p.board ? miniBoard(p) : h('div', { class: 'dots', 'aria-hidden': 'true' },
+      g.CATEGORIES.map((c, i) => h('i', { class: p.colors.includes(i) && 'x', style: `--c:${fx.colorOf(i)}` }, c.short))))));
+
+function renderQuiz() {
+  const cat = g.CATEGORIES[game.cat], spinning = spin && !fx.calm();
+  spin = false;
+  const tiles = catTiles();
+  const box = h('div', { class: spinning ? 'asked spinning' : 'asked', 'aria-live': 'polite' }, h('h1', {}, cat.name), h('p', {}, cat.ask));
+  show('guess' + game.pos, top('Beenden', quit),
+    h('p', { class: 'muted' }, `Song ${game.pos + 1} von ${game.size ?? deck.length}`),
+    tiles, h('div', { class: 'turn' }, box, disc()),
+    h('p', { class: 'muted quiet' }, 'Jedes Team schreibt seine Antwort verdeckt auf. Wenn alle fertig sind, deckt ihr auf.'),
+    standing(),
+    h('div', { class: 'foot' }, equalizer(), songControls(),
+      btn('Aufdecken', reveal, 'btn wide', { disabled: busy || !started }),
+      btn('Song überspringen', skip, 'link', { disabled: busy })));
+  if (!spinning) return;
+  fx.setTheme(fx.colorOf(7)); // neutral, bis die Kategorie feststeht
+  fx.spinTo([...tiles.children], game.cat, () => { box.classList.remove('spinning'); fx.setTheme(fx.colorOf(game.cat)); });
+}
+
+function renderQuizReveal() {
+  const song = deck[game.pos], cat = g.CATEGORIES[game.cat];
+  const toggle = i => { game.hits = game.hits.includes(i) ? game.hits.filter(x => x !== i) : [...game.hits, i]; saveGame(); render(); };
+  show('reveal' + game.pos, top('Beenden', quit), h('h1', { class: 'solved' }, cat.name), songCard(song, 'song plain', cat.id),
+    h('section', {}, h('h2', {}, 'Wer hat es gewusst?'),
+      h('p', { class: 'muted lead' }, cat.id === 'millennium' && g.yearOf(song, fixes) === 2000 ? 'Genau 2000: Beide Antworten zählen. Tipp alle an, die richtig liegen.' : 'Tipp alle an, die richtig liegen.'),
+      h('ul', { class: 'list' }, game.players.map((p, i) => h('li', {}, h('button', {
+        type: 'button', class: 'pick', style: `--c:${fx.colorOf(i)}`, 'data-key': 'hit' + i, 'aria-pressed': String(game.hits.includes(i)), onclick: () => toggle(i),
+      }, h('i', { class: 'tick' }, game.hits.includes(i) ? '✓' : ''), h('span', {}, p.name), h('small', {}, scoreText(p))))))),
+    h('div', { class: 'foot' }, h('div', { class: 'row' },
+      started && btn(playLabel(), togglePlay, 'btn second', { id: 'play', 'data-key': 'play', disabled: busy }),
+      btn(game.hits.length ? 'Weiter' : 'Niemand richtig', next, 'btn', { disabled: busy }))));
+}
+
+function renderPick() {
+  const who = game.queue[0], p = game.players[who], cat = g.CATEGORIES[game.cat], open = g.openCells(p, game.cat);
+  show(`pick${game.pos}-${who}`, top('Beenden', quit),
+    h('div', { class: 'turn' }, h('div', {}, h('h1', {}, p.name), h('p', { class: 'muted' }, `Kreuzt ein Feld „${cat.name}“ an.`))),
+    h('div', { class: 'board' }, p.board.map((c, i) => {
+      const marked = p.marks.includes(i), can = open.includes(i);
+      return h('button', {
+        type: 'button', class: marked ? 'cell x' : can ? 'cell can' : 'cell', style: `--c:${fx.colorOf(c)}`, 'data-key': 'cell' + i, disabled: !can,
+        'aria-pressed': can && String(game.cell === i),
+        'aria-label': `Reihe ${Math.floor(i / g.SIZE) + 1}, Spalte ${i % g.SIZE + 1}: ${g.CATEGORIES[c].name}${marked ? ', angekreuzt' : ''}`,
+        onclick: () => { game.cell = i; saveGame(); render(); },
+      }, g.CATEGORIES[c].short);
+    })),
+    h('div', { class: 'foot' }, btn(game.cell == null ? 'Wähl ein Feld' : 'Ankreuzen', () => {
+      const line = g.bingoLine(p);
+      g.markCell(game, deck);
+      spin = game.phase === 'guess';
+      saveGame(); render();
+      if (!line && g.hasWon(p)) fx.confetti();
+      if (game.phase === 'end') celebrate();
+    }, game.cell == null ? 'btn wide' : 'btn wide go', { disabled: game.cell == null })));
+}
+
+const celebrate = () => fx.confetti({ count: 200, ms: 4200, y: 0.45 });
+
 function renderGuess() {
   artist.lookup(deck[game.pos]); // schon beim Hören nachschlagen, zeigt noch nichts an
+  if (isQuiz()) return renderQuiz();
   if (game.mode === 'bingo') return renderBingo();
   const p = game.players[game.turn];
   const cards = g.sorted(p.cards, fixes);
@@ -406,20 +503,21 @@ function whoFact(song) {
   return box;
 }
 
-function songCard(song, cls) {
+function songCard(song, cls, asked) {
   const f = g.yearFacts(g.yearOf(song, fixes));
-  const fact = (name, value) => h('div', {}, h('dt', {}, name), value instanceof Node ? value : h('dd', {}, value));
+  const fact = (name, value, id) => h('div', { class: id && id === asked && 'hit' }, h('dt', {}, name), value instanceof Node ? value : h('dd', {}, value));
   return h('article', { class: flip ? `${cls} flip` : cls },
     flip && h('div', { class: 'back', 'aria-hidden': 'true' }, '?'),
     h('header', {}, song.cover && h('img', { src: song.cover, alt: `Cover von ${song.album}` }),
       h('div', {}, h('h2', {}, song.title), h('p', {}, song.artist))),
     yearInput(song, render),
     h('p', { class: 'hint' }, fixes[song.key] != null ? `Korrigiert und gespeichert. Spotify sagt ${song.year}.` : 'Jahr falsch, etwa wegen einer Neuauflage? Tipp es an.'),
-    h('dl', {}, fact('Solo oder Band', whoFact(song)), fact('Jahrzehnt', f.decade), fact('Vor oder nach 2000', f.millennium),
-      fact('Jahr ±2', f.near2), fact('Jahr ±4', f.near4), song.album && fact('Album', song.album)));
+    h('dl', {}, fact('Solo oder Band', whoFact(song), 'who'), fact('Jahrzehnt', f.decade, 'decade'), fact('Vor oder nach 2000', f.millennium, 'millennium'),
+      fact('Jahr ±2', f.near2, 'near2'), fact('Jahr ±4', f.near4, 'near4'), song.album && fact('Album', song.album)));
 }
 
 function renderReveal() {
+  if (isQuiz()) return renderQuizReveal();
   if (game.mode === 'bingo') {
     return show('reveal' + game.pos, top('Beenden', quit), h('h1', { class: 'solved' }, 'Aufgedeckt'), songCard(deck[game.pos], 'song plain'),
       h('div', { class: 'foot' }, h('div', { class: 'row' },
@@ -455,12 +553,12 @@ function next() {
   sp.pause().catch(() => {});
   const who = game.turn;
   scored = game.mode !== 'bingo' && g.isCorrect(game, deck, fixes) ? who : null;
-  if (game.mode === 'bingo') g.skipSong(game, deck); else g.finishTurn(game, deck, fixes);
+  if (isQuiz()) { g.award(game, deck); spin = game.phase === 'guess'; } else if (game.mode === 'bingo') g.skipSong(game, deck); else g.finishTurn(game, deck, fixes);
   started = false;
   saveGame(); render();
   scored = null;
   callTeam();
-  if (game.phase === 'end' && game.mode !== 'bingo') fx.confetti({ count: 200, ms: 4200, y: 0.45 });
+  if (game.phase === 'end' && (game.mode !== 'bingo' || isQuiz())) celebrate();
 }
 
 function skip() {
@@ -474,33 +572,34 @@ function skip() {
 
 function restart() {
   begin(deck, {
-    mode: game.mode, title: game.playlist, names: game.players.map(p => p.name),
+    mode: game.mode, play: game.play, title: game.playlist, names: game.players.map(p => p.name),
     first: game.mode === 'bingo' ? 0 : (game.first + 1) % game.players.length,
   });
 }
 
 function podium(rank) {
-  const place = p => 1 + rank.filter(o => o.cards.length > p.cards.length).length;
+  const place = p => 1 + rank.filter(o => g.points(o) > g.points(p)).length;
   const top3 = rank.slice(0, 3);
   return h('ol', { class: 'podium' }, [top3[1], top3[0], top3[2]].filter(Boolean).map(p =>
-    h('li', { class: `place${place(p)}`, style: `--c:${fx.colorOf(game.players.indexOf(p))}`, 'aria-label': `Platz ${place(p)}: ${p.name}, ${p.cards.length} Karten` },
-      h('span', {}, p.name), h('div', {}, h('b', {}, String(place(p))), h('small', {}, `${p.cards.length} Karten`)))));
+    h('li', { class: `place${place(p)}`, style: `--c:${fx.colorOf(game.players.indexOf(p))}`, 'aria-label': `Platz ${place(p)}: ${p.name}, ${scoreText(p)}` },
+      h('span', {}, p.name), h('div', {}, h('b', {}, String(place(p))), h('small', {}, scoreText(p))))));
 }
 
 function renderEnd() {
   const buttons = h('div', { class: 'foot' }, btn('Noch eine Runde', restart), btn('Andere Playlist oder Spielart', endGame, 'btn wide second'));
-  if (game.mode === 'bingo') {
+  if (game.mode === 'bingo' && !isQuiz()) {
     return show('end', top(), h('div', { class: 'hero' }, h('h1', {}, 'Alle Songs gespielt'), heroArt(), h('p', {}, 'Mischt neu oder nehmt eine andere Playlist.')), buttons);
   }
   const best = g.winners(game);
-  const rank = [...game.players].sort((a, b) => b.cards.length - a.cards.length);
-  const won = rank[0].cards.length >= g.GOAL;
+  const rank = [...game.players].sort((a, b) => g.points(b) - g.points(a));
+  const won = isQuiz() ? g.hasWon(rank[0]) : rank[0].cards.length >= g.GOAL;
   show('end', top(),
     h('div', { class: 'hero' },
       h('h1', { style: 'font-size:clamp(48px,15vw,84px)' }, best.length === 1 ? `${best[0].name} gewinnt!` : 'Unentschieden!'),
       podium(rank),
-      !won && h('p', {}, 'Alle neuen Songs sind gespielt. Es zählen die meisten Karten.'),
-      rank.length > 3 && h('ol', { class: 'rank', start: 4 }, rank.slice(3).map(p => h('li', { class: best.includes(p) && 'first' }, h('span', {}, p.name), h('b', {}, `${p.cards.length} Karten`))))),
+      !won && h('p', {}, isQuiz() ? 'Alle neuen Songs sind gespielt. Es gewinnt, wer am weitesten ist.' : 'Alle neuen Songs sind gespielt. Es zählen die meisten Karten.'),
+      rank.length > 3 && h('ol', { class: 'rank', start: 4 }, rank.slice(3).map(p => h('li', { class: best.includes(p) && 'first' }, h('span', {}, p.name), h('b', {}, scoreText(p)))))),
+    isQuiz() && standing(),
     buttons);
 }
 
